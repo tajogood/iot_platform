@@ -1,6 +1,8 @@
 user gw-01
+topic write sites/demo/gateways/gw-01/status
 topic write sites/demo/gateways/gw-01/readings
 topic read sites/demo/gateways/gw-01/ack
 user server
+topic read sites/demo/gateways/gw-01/status
 topic read sites/demo/gateways/gw-01/readings
 topic write sites/demo/gateways/gw-01/ack

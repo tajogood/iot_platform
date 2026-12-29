@@ -1,4 +1,4 @@
-"""One virtual input register. Its value changes every three seconds."""
+"""Virtual power register and leak contact on a shared remote I/O device."""
 import os
 import time
 
@@ -12,6 +12,8 @@ def power(slot):
 
 class Meter(ModbusDeviceContext):
     def getValues(self, func_code, address, count=1):
+        if (func_code, address, count) == (2, 0, 1):
+            return [bool(int(time.time() // 6) % 2)]
         if (func_code, address, count) == (4, 0, 1):
             return [power(int(time.time() // 3))]
         return super().getValues(func_code, address, count)

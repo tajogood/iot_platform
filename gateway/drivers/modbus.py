@@ -1,0 +1,38 @@
+import os
+
+from pymodbus.client import ModbusTcpClient
+from pymodbus.exceptions import ModbusException
+
+from gateway.outbox import utc
+from transport import POINT, CONTACT
+
+
+def read_only(sending, data):
+    if sending and (len(data) != 12 or data[7] not in (2, 4) or data[8:] != b"\0\0\0\1"):
+        raise ValueError("모의 장비 읽기 범위를 벗어난 요청")
+    return data
+
+
+def client():
+    return ModbusTcpClient(os.getenv("MODBUS_HOST", "meter"), port=15020,
+                           timeout=0.6, retries=0, trace_packet=read_only)
+
+
+def sample(meter, point=POINT):
+    ts = utc()
+    value = None
+    try:
+        if point == POINT:
+            reply = meter.read_input_registers(0, count=1, device_id=1)
+            if not reply.isError() and len(reply.registers) == 1:
+                value = reply.registers[0] / 100
+        elif point == CONTACT:
+            reply = meter.read_discrete_inputs(0, count=1, device_id=1)
+            if not reply.isError() and reply.bits:
+                value = int(reply.bits[0])
+        else:
+            raise ValueError("알 수 없는 모의 장치")
+    except (OSError, ModbusException):
+        meter.close()
+    return dict(point_id=point, ts=ts, value=value,
+                quality="comm_error" if value is None else "good")

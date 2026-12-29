@@ -8,3 +8,12 @@ CREATE TABLE IF NOT EXISTS readings (
            (quality='good' AND value IS NOT NULL))
 );
 SELECT create_hypertable('readings', by_range('ts'), if_not_exists => TRUE);
+CREATE TABLE IF NOT EXISTS ingest_messages (
+    site_id text NOT NULL, gateway_id text NOT NULL, message_id uuid NOT NULL,
+    digest bytea NOT NULL, received_at timestamptz DEFAULT clock_timestamp(),
+    PRIMARY KEY(site_id,gateway_id,message_id)
+);
+CREATE TABLE IF NOT EXISTS gateway_status (
+    site_id text NOT NULL, gateway_id text NOT NULL, body jsonb NOT NULL,
+    received_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);

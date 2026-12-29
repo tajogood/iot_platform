@@ -14,6 +14,9 @@ def test_power_on_screen():
         page.get_by_text("모의 자료").wait_for()
         page.get_by_text("정상 수신").wait_for(timeout=20000)
         page.locator("canvas").first.wait_for()
+        page.get_by_text("23.5 °C", exact=True).wait_for(timeout=10000)
+        page.get_by_text("감지 없음", exact=True).wait_for(timeout=13000)
+        page.get_by_text("누수 감지", exact=True).wait_for(timeout=10000)
         for width in [1280, 390, 1280]:
             page.set_viewport_size({"width": width, "height": 900})
             assert page.evaluate("document.body.scrollWidth <= innerWidth")

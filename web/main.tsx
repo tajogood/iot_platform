@@ -1,3 +1,4 @@
+import {Devices} from './Devices'
 import * as React from 'react'
 import {useEffect, useRef, useState} from 'react'
 import {createRoot} from 'react-dom/client'
@@ -76,6 +77,7 @@ function App(){
         <p>수집 장치 <b>GW-01</b></p><p>통신 방식 <b>Modbus TCP</b></p><p>수집 주기 <b>1초</b></p>
       </aside>
     </section>
+    <Devices/>
     <div className="panel"><div className="top"><b>최근 전력 추이</b><small>최근 60건 · kW</small></div>
       <Trend rows={rows}/>
       <small>{values.length?'최저 '+Math.min(...values).toFixed(2)+' kW　 /　 최고 '+Math.max(...values).toFixed(2)+' kW':'정상 자료 없음'}</small>

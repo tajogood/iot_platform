@@ -14,10 +14,14 @@ def start(identity, topic, handler):
 
     def connected(c, userdata, flags, reason_code, properties):
         if not reason_code.is_failure:
-            c.subscribe(topic, qos=1)
+            c.subscribe(topic, qos=1) if isinstance(topic, str) else c.subscribe([(t, 1) for t in topic])
 
     client.on_connect = connected
     client.on_message = handler
     client.connect_async(os.getenv("MQTT_HOST", "broker"), 8883)
     client.loop_start()
     return client
+
+STATUS = ROOT + "status"
+CONTACT = "mediaart.exhibition1.safety.leak"
+TEMP = "mediaart.exhibition1.env.temp_c"

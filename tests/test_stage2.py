@@ -1,0 +1,87 @@
+import asyncio
+import os
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from gateway.collect import settings
+from gateway.drivers import modbus
+from gateway.drivers.bacnet import Temperature
+from gateway.outbox import Outbox
+from transport import POINT, CONTACT
+
+
+def test_invalid_csv(tmp_path):
+    f = tmp_path/"input.csv"
+    text = Path("gateway/points.csv").read_text()
+    f.write_text(text.replace("kW", "degC"))
+    with pytest.raises(ValueError, match="2행"):
+        settings(f)
+    f.write_text(text + text.splitlines()[1] + "\n")
+    with pytest.raises(ValueError, match="5행"):
+        settings(f)
+
+
+def test_process_loss(tmp_path):
+    path = tmp_path/"aborted.db"
+    subprocess.run([sys.executable, "-c",
+                    "import os,sys; from gateway.outbox import Outbox; "
+                    "b=Outbox(sys.argv[1]); b.add([{'value':123}]); os._exit(0)", str(path)],
+                   check=True)
+    box = Outbox(path)
+    assert box.count() == 1
+    assert '123' in box.db.execute("select body from pending").fetchone()[0]
+    assert box.db.execute("pragma integrity_check").fetchone()[0] == "ok"
+    box.db.close()
+
+
+@pytest.mark.parametrize("fc", [5, 6, 15, 16, 22, 23])
+def test_blocked_before_send(fc):
+    with pytest.raises(ValueError):
+        modbus.read_only(True, bytes(7)+bytes([fc, 0, 0, 0, 1]))
+
+
+@pytest.mark.skipif(os.getenv("WIRE_TEST") != "1", reason="local simulator ports required")
+def test_wire(monkeypatch):
+    tcp, udp = [], []
+    guard = modbus.read_only
+    sendto = socket.socket.sendto
+
+    def trace(out, packet):
+        if out:
+            tcp.append(bytes(packet))
+        return guard(out, packet)
+
+    def inspect(sock, data, *args):
+        if sock.getsockname()[1] == 47811:
+            udp.append(bytes(data))
+        return sendto(sock, data, *args)
+
+    monkeypatch.setattr(modbus, "read_only", trace)
+    monkeypatch.setattr(socket.socket, "sendto", inspect)
+    meter = modbus.client()
+    try:
+        for p in (POINT, CONTACT)*5:
+            assert modbus.sample(meter, p)["quality"] == "good"
+    finally:
+        meter.close()
+
+    async def read():
+        sensor = Temperature()
+        try:
+            for _ in range(5):
+                assert await sensor.read() == 23.5
+        finally:
+            sensor.close()
+
+    asyncio.run(read())
+    print("Modbus", [d[7] for d in tcp], "BACnet", [d.hex() for d in udp])
+    assert [d[7] for d in tcp] == [4, 2]*5
+    assert len(udp) == 5
+    for d in udp:
+        # Original-Unicast, local NPDU, unsegmented Confirmed-Request, ReadProperty
+        assert d[:2] == bytes.fromhex("810a") and d[4:6] == bytes.fromhex("0104")
+        assert d[6] & 0xfc == 0 and d[9] == 12
