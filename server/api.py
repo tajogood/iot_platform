@@ -4,7 +4,7 @@ from fastapi import FastAPI, Depends
 import asyncio
 from server.registry import manage, views, seed, distribute
 from server.quality import monitor
-from server import alerts, rules, reports
+from server import alerts, rules, reports, advice
 from server.history import router, require_key
 from server.rollups import worker
 from fastapi.staticfiles import StaticFiles

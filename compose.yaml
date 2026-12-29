@@ -49,6 +49,11 @@ services:
     environment:
       DATABASE_URL: postgresql://postgres:${DB_PASSWORD}@db/postgres
       READ_API_KEYS: ${READ_API_KEYS:-}
+      ADVICE_AI_URL: ${ADVICE_AI_URL:-}
+      ADVICE_AI_KEY: ${ADVICE_AI_KEY:-}
+      ADVICE_AI_MODEL: ${ADVICE_AI_MODEL:-}
+      ADVICE_MONTHLY_WON: ${ADVICE_MONTHLY_WON:-0}
+      ADVICE_CALL_MAX_WON: ${ADVICE_CALL_MAX_WON:-0}
       ENABLE_DEMO_EMAIL: ${ENABLE_DEMO_EMAIL:-}
       ALERT_FROM: ${ALERT_FROM:-}
       ALERT_TO: ${ALERT_TO:-}

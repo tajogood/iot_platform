@@ -62,3 +62,7 @@ th,td{padding:12px;border-bottom:1px solid #e2ede7}
 th{position:sticky;top:0;background:#edf5f1;color:#41665c}
 .console button{margin:3px}
 @media(max-width:680px){.summary{grid-template-columns:1fr 1fr;gap:7px}.summary div{padding:12px}.summary div:first-child{grid-column:1/-1}.summary b{font-size:19px}nav button{padding:9px;font-size:13px}.panel{padding:15px}}
+.advice h2{font-size:clamp(18px,2vw,25px);line-height:1.55;letter-spacing:-.04em;color:white;word-break:keep-all}
+.advice .top{flex-wrap:wrap}
+.advice p{display:block;line-height:1.6}
+.advice [role=status]{color:#075e53;font-weight:600}

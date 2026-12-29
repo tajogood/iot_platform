@@ -189,3 +189,13 @@ CREATE TABLE IF NOT EXISTS console_users (
     site_id text, actor text, role text NOT NULL CHECK(role IN ('viewer','operator','admin')),
     digest text NOT NULL, PRIMARY KEY(site_id,actor)
 );
+
+CREATE TABLE IF NOT EXISTS advices (
+    site_id text, day date, version text, evidence jsonb NOT NULL,
+    sentence text, decision text, actor text, note text, reviewed_at timestamptz,
+    PRIMARY KEY(site_id,day,version)
+);
+CREATE TABLE IF NOT EXISTS advice_budget (
+    site_id text, month date, reserved_won bigint NOT NULL CHECK(reserved_won>=0),
+    PRIMARY KEY(site_id,month)
+);

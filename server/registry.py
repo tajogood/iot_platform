@@ -36,7 +36,7 @@ def admin(request:Request, key: str | None=Security(admin_key), actor: str=Heade
         route=request.scope["route"].path
         allowed={"admin","operator","viewer"} if route in (
             "/api/v1/manage/quality","/api/v1/manage/reports/{kind}") else {"admin"}
-        if route=="/api/v1/manage/alerts/{aid}/actions":
+        if route in ("/api/v1/manage/alerts/{aid}/actions", "/api/v1/manage/advices/{day}/review"):
             allowed.add("operator")
         if user and user["role"] in allowed and hmac.compare_digest(
                 user["digest"],hashlib.sha256(key.encode()).hexdigest()):

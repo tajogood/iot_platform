@@ -1,5 +1,6 @@
 import * as React from 'react'
 import { useState, useEffect } from 'react'
+import { Advice } from './Advice'
 import { Devices } from './Devices'
 
 export const tabs = [
@@ -69,7 +70,7 @@ export function Console({ tab }: { tab: number }) {
   const [usage, monthly] = useState<Item[]>([])
   const [error, fail] = useState('')
   useEffect(() => {
-    if ([4, 6, 7, 8].includes(tab)) return
+    if ([4, 5, 6, 7, 8].includes(tab)) return
     let live = true
     async function refresh() {
       try {
@@ -113,6 +114,7 @@ export function Console({ tab }: { tab: number }) {
     }
   }, [month, tab])
   if (tab === 4) return null
+  if (tab === 5) return <Advice />
   if ([6, 7, 8].includes(tab)) return <Manage tab={tab} />
   const list = points.filter((r) =>
     tab === 2
@@ -211,14 +213,6 @@ export function Console({ tab }: { tab: number }) {
               ) : null,
             ])}
           />
-        </div>
-      )}
-      {tab === 5 && (
-        <div className="panel">
-          <b>절약 안내 대기 중</b>
-          <p>
-            아직 검토할 안내가 없습니다. 사용량과 운영 달력을 바탕으로 한 절약 계산은 6단계에서 연결됩니다.
-          </p>
         </div>
       )}
       {tab === 9 && (
