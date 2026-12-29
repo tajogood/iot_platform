@@ -9,3 +9,9 @@ __pycache__/
 node_modules/
 dist/
 .venv/
+
+backups/
+exports/
+*.dump
+*.partial
+certs.*

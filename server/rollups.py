@@ -1,4 +1,5 @@
 """One transactional rollup worker for the demo site. All buckets use KST."""
+from server import ops
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
@@ -156,6 +157,7 @@ async def worker():
     while True:
         try:
             busy = await asyncio.to_thread(process)
+            ops.beat("rollups")
         except Exception:
             logging.exception("집계 실패. 다음 주기에 다시 시도합니다.")
             busy = False

@@ -5,6 +5,7 @@ x-app: &app
 
 services:
   db:
+    restart: unless-stopped
     image: timescale/timescaledb:2.25.2-pg17
     environment:
       POSTGRES_PASSWORD: ${DB_PASSWORD:?Run sh start.sh first}
@@ -15,7 +16,25 @@ services:
       interval: 3s
       timeout: 3s
       retries: 30
+  backup:
+    image: timescale/timescaledb:2.25.2-pg17
+    restart: unless-stopped
+    user: "${DEMO_UID}:${DEMO_GID}"
+    entrypoint: ["sh", "/ops/backup.sh"]
+    command: ["daily"]
+    environment:
+      PGHOST: db
+      PGUSER: postgres
+      PGDATABASE: ${DB_NAME:-postgres}
+      PGPASSWORD: ${DB_PASSWORD:?Run sh start.sh first}
+    volumes:
+      - ./deploy:/ops:ro
+      - ./backups:/backups
+    depends_on:
+      db:
+        condition: service_healthy
   broker:
+    restart: unless-stopped
     image: eclipse-mosquitto:2.0.21
     user: "${DEMO_UID}:${DEMO_GID}"
     entrypoint: ["mosquitto", "-c", "/mosquitto/config/mosquitto.conf"]
@@ -39,6 +58,7 @@ services:
     environment:
       BACNET_HOST: temperature
       BACNET_LOCAL: gateway
+      WAIT_FOR_CONFIG: "yes"
     volumes:
       - queue:/app/state
       - ./certs/gw-01:/app/certs:ro
@@ -47,7 +67,9 @@ services:
     <<: *app
     command: python -m uvicorn server.api:app --host 0.0.0.0 --port 8000
     environment:
-      DATABASE_URL: postgresql://postgres:${DB_PASSWORD}@db/postgres
+      DATABASE_URL: postgresql://postgres:${DB_PASSWORD}@db/${DB_NAME:-postgres}
+      CONSOLE_LOGIN: "yes"
+      BACKUP_MARKER: /backups/.last-success
       READ_API_KEYS: ${READ_API_KEYS:-}
       ADVICE_AI_URL: ${ADVICE_AI_URL:-}
       ADVICE_AI_KEY: ${ADVICE_AI_KEY:-}
@@ -66,6 +88,7 @@ services:
       ADMIN_API_KEY: ${ADMIN_API_KEY:-}
     volumes:
       - ./certs/server:/app/certs:ro
+      - ./backups:/backups:ro
     ports: ["127.0.0.1:8000:8000"]
     depends_on:
       db:

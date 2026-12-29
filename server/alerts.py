@@ -1,4 +1,5 @@
 """Read-only alert feeds, audited operator actions and optional email delivery."""
+from server import ops
 import asyncio
 from datetime import date, datetime, time, timedelta, timezone
 from email.message import EmailMessage
@@ -53,7 +54,7 @@ def list_rules():
 
 @manage.put("/rules/{code}")
 def edit_rule(code:str,rule:Rule,actor=Depends(admin)):
-    if code not in TITLES or code in SAFETY:
+    if code not in TITLES or code in SAFETY or code.startswith("ops_"):
         raise HTTPException(422,"안전 접점은 즉시 알림으로 고정됩니다")
     if (rule.release<0 or rule.trip<=0 or
         (rule.release<=rule.trip if code=="exhibit" else rule.release>=rule.trip) or
@@ -187,6 +188,7 @@ async def worker():
     while True:
         try:
             queued=await asyncio.to_thread(deliver)
+            ops.beat("delivery")
         except Exception:
             logging.exception("발송 대기열 처리 실패")
             queued=False

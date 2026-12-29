@@ -1,4 +1,5 @@
 """Evaluate committed original signals. No equipment control path."""
+from server import ops
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
@@ -22,6 +23,7 @@ TITLES = {
     "silent": "센서에서 새 값이 오지 않습니다",
     "gateway": "게이트웨이 또는 수집 경로를 확인하세요",
 }
+TITLES.update({"ops_"+k:v for k,v in ops.LABELS.items()})
 SAFETY = {"fire","fire_fault","leak"}
 
 
@@ -221,6 +223,7 @@ async def worker():
         try:
             n=await asyncio.to_thread(run_cycle,i%4==0)
             i+=1
+            ops.beat("rules")
         except Exception:
             logging.exception("규칙 평가 재시도")
             n=0

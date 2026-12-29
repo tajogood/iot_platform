@@ -339,7 +339,7 @@ def accounts():
 @manage.post("/accounts")
 def issue(account:Account,actor=Depends(admin)):
     key=secrets.token_urlsafe(32)
-    if account.username=="system":
+    if account.username in ("system","bootstrap"):
         raise HTTPException(422,"예약된 사용자 이름입니다")
     with connect() as db:
         result=db.execute("""INSERT INTO console_users VALUES(%s,%s,%s,%s)

@@ -11,5 +11,9 @@ fi
 if ! grep -q "^ADMIN_API_KEY=." .env; then
   printf "\nADMIN_API_KEY=%s\n" "$(openssl rand -hex 32)" >>.env
 fi
+chmod 600 .env
+mkdir -p backups
+chmod 700 backups
 sh deploy/certs.sh
+sh deploy/check.sh
 docker compose up --build -d

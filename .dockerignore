@@ -10,3 +10,9 @@ node_modules/
 dist/
 .venv/
 .git
+
+backups/
+exports/
+*.dump
+*.partial
+certs.*

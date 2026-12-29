@@ -4,7 +4,7 @@ from fastapi import FastAPI, Depends
 import asyncio
 from server.registry import manage, views, seed, distribute
 from server.quality import monitor
-from server import alerts, rules, reports, advice
+from server import alerts, rules, reports, advice, ops
 from server.history import router, require_key
 from server.rollups import worker
 from fastapi.staticfiles import StaticFiles
@@ -20,6 +20,7 @@ async def lifespan(app):
     receiver = Receiver()
     client = start("server", (DATA, STATUS), receiver)
     app.state.mqtt = client
+    watcher = asyncio.create_task(ops.watch())
     engine = asyncio.create_task(rules.worker())
     mailer = asyncio.create_task(alerts.worker())
     quality = asyncio.create_task(monitor())
@@ -28,12 +29,13 @@ async def lifespan(app):
     try:
         yield
     finally:
+        watcher.cancel()
         engine.cancel()
         mailer.cancel()
         quality.cancel()
         dispatch.cancel()
         task.cancel()
-        await asyncio.gather(engine,mailer,quality,dispatch,task, return_exceptions=True)
+        await asyncio.gather(watcher,engine,mailer,quality,dispatch,task, return_exceptions=True)
         client.disconnect()
         client.loop_stop()
         if receiver.db:
@@ -41,6 +43,12 @@ async def lifespan(app):
 
 
 app = FastAPI(title="미디어아트관 모의 전력계", lifespan=lifespan)
+
+
+@router.get("/platform")
+def platform():
+    state=ops.status()
+    return dict(**state,messages=[ops.LABELS.get(k,"감시 시작 대기 또는 응답 지연") for k in state["problems"]])
 
 
 @router.get("/current")
@@ -77,6 +85,8 @@ def points():
         return [r if r["ts"] else None for r in rows]
 
 
+app.middleware("http")(ops.protect)
+app.get("/healthz",include_in_schema=False)(ops.health)
 app.include_router(manage)
 app.include_router(views, prefix="/api/v1", dependencies=[Depends(require_key)])
 app.include_router(router, prefix="/api/v1", dependencies=[Depends(require_key)])

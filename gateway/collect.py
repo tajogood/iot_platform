@@ -172,7 +172,7 @@ async def configure(updates, mqtt, box, devices, bac):
     try:
         if path.exists():
             await apply(Snapshot.model_validate_json(path.read_text()))
-        else:
+        elif os.getenv("WAIT_FOR_CONFIG")!="yes":
             initial=settings(os.getenv("POINTS","gateway/points.csv"))
             for spec in defaults():
                 if spec.point_id in initial:

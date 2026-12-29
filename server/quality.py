@@ -1,4 +1,5 @@
 """Quality reports are computed from immutable originals, never substituted values."""
+from server import ops
 import asyncio
 import logging
 import math
@@ -201,6 +202,7 @@ async def monitor():
     while True:
         try:
             more=await asyncio.to_thread(tick)
+            ops.beat("quality")
             while more==128:
                 more=await asyncio.to_thread(drain,datetime.now(UTC))
         except Exception:

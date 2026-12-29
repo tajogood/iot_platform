@@ -199,3 +199,7 @@ CREATE TABLE IF NOT EXISTS advice_budget (
     site_id text, month date, reserved_won bigint NOT NULL CHECK(reserved_won>=0),
     PRIMARY KEY(site_id,month)
 );
+
+CREATE TABLE IF NOT EXISTS platform_probe (
+    site_id text PRIMARY KEY, checked_at timestamptz NOT NULL
+);
