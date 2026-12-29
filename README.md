@@ -8,6 +8,14 @@
 
 [시연 방법 및 오프라인 HTML 빌드](docs/stage8.md) · [시연 파일 및 자동 시험](https://github.com/tajogood/iot_platform/actions/workflows/dashboard.yml)
 
+## GitHub에서 운영 화면 실행
+
+[Codespaces 열기](https://codespaces.new/tajogood/iot_platform)에서 새 환경을 만들면 `sh start.sh`가 자동 실행됩니다. 최초 빌드와 DB 준비가 끝나면 **Ports → 8000 → 브라우저에서 열기**를 선택합니다. 포트는 Private으로 유지하세요. 연결이 늦어지면 터미널에서 `docker compose ps`를 확인하세요.
+
+- 로그인 ID는 `bootstrap`입니다. 비밀번호는 탐색기에서 루트의 `.env`를 열어 `ADMIN_API_KEY=` 뒤의 값만 복사하세요. 이 값을 공유하지 마세요.
+- **센서 관리**에서 같은 ID와 키로 조회한 후 **새 센서**를 누릅니다. [시험용 주소와 단위](docs/stage5.md)를 참고하세요.
+- 모의 장비 전용입니다. 사용 후 [Codespaces 목록](https://github.com/codespaces)에서 중지하세요. 보관 중에도 저장 용량을 사용합니다. 환경을 삭제하면 해당 환경의 시험 데이터도 사라집니다.
+
 ## 내 PC에서 실행
 
 Docker Compose v2와 OpenSSL이 설치된 Linux·macOS 또는 Windows의 WSL에서 실행합니다. 첫 실행에는 이미지와 패키지를 다운로드합니다.

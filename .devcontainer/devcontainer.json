@@ -1,0 +1,24 @@
+{
+  "name": "LARIX IoT",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {}
+  },
+  "postStartCommand": [
+    "sh",
+    "-c",
+    "if [ \"$CODESPACES\" = true ]; then sh start.sh && echo \"LARIX IoT · Ports → 8000 · .env 파일의 ADMIN_API_KEY 확인\"; fi"
+  ],
+  "forwardPorts": [
+    8000
+  ],
+  "portsAttributes": {
+    "8000": {
+      "label": "LARIX IoT",
+      "onAutoForward": "notify"
+    }
+  },
+  "otherPortsAttributes": {
+    "onAutoForward": "ignore"
+  }
+}
