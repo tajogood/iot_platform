@@ -9,8 +9,8 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Header, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 
-from server.ingest import Reading, connect, store_message
-from server.gateways import Batch
+from server.ingest import connect, store_message
+from server.gateways import Batch, PushReading
 from transport import SITE
 
 direct = APIRouter(prefix="/api/v1/sensors")
@@ -37,7 +37,7 @@ def receive(pid, key, message_id, raw):
                 raise ValueError()
         except (ValueError,KeyError,TypeError,OverflowError,RecursionError):
             raise HTTPException(422,"측정값 경로와 숫자 형식을 확인하세요")
-        reading=Reading(point_id=pid,ts=datetime.now(timezone.utc),value=value,quality="good")
+        reading=PushReading(point_id=pid,ts=datetime.now(timezone.utc),value=value,quality="good")
         batch=Batch(message_id=message_id,gateway_id="direct:"+pid,readings=[reading])
         try:
             # Digest the original bytes so retries are independent of server time.

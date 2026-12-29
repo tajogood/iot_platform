@@ -146,7 +146,9 @@ def check():
             headers={'X-Sensor-Key':sensor_key}
             if mid:
                 headers['X-Message-ID']=mid
-            return page.request.post(endpoint,headers=headers,data=payload).status
+            result=page.request.post(endpoint,headers=headers,data=payload)
+            print('Direct sensor HTTP status',result.status)
+            return result.status
         body={'data':{'temp':23.5}}
         assert post(sensor_key,body)==403
         click('관리 · 직접 온도')
