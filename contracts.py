@@ -22,7 +22,8 @@ class Sensor(Strict):
     point_id: str = Field(pattern=r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){3}$", max_length=150)
     name: str = Field(min_length=1, max_length=80)
     source: Literal["modbus","bacnet","contact","counter","push"]
-    gateway_id: str = Field(default="gw-01",pattern=r"^[a-z][a-z0-9_-]{1,47}$")
+    gateway_id: str = Field(default="gw-01",pattern=r"^(_direct|[a-z][a-z0-9_-]{1,47})$")
+    value_path: str = Field(default="value", max_length=120, pattern=r"^[^\s.]+(\.[^\s.]+){0,7}$")
     address: int = Field(ge=0,le=1009)
     unit: Literal["degC","kW","kWh","bool","ppm","%","ug/m3","m3","count"]
     interval_s: int = Field(default=60, ge=1, le=3600)

@@ -217,8 +217,8 @@ def reception(start:AwareDatetime,end:AwareDatetime,
     if end<=start or start!=floor(start,3600) or end!=floor(end,3600):
         raise HTTPException(422,"시작·종료 시각을 정시로 지정하세요")
     key={"sensor":"r.point_id","space":"split_part(r.point_id,'.',2)",
-         "device":"CASE WHEN p.source='push' THEN 'push:'||(p.spec->>'gateway_id') WHEN p.source='bacnet' THEN 'bacnet-601' ELSE 'modbus-1' END",
-         "gateway":"coalesce(p.spec->>'gateway_id','gw-01')","all":"'demo'::text"}[group]
+         "device":"CASE WHEN p.spec->>'gateway_id'='_direct' THEN 'push:'||p.point_id WHEN p.source='push' THEN 'push:'||(p.spec->>'gateway_id') WHEN p.source='bacnet' THEN 'bacnet-601' ELSE 'modbus-1' END",
+         "gateway":"CASE WHEN p.spec->>'gateway_id'='_direct' THEN '센서 직접 수신' ELSE coalesce(p.spec->>'gateway_id','gw-01') END","all":"'demo'::text"}[group]
     with connect() as db:
         limits=db.execute("SELECT * FROM quality_limits WHERE site_id=%s",(SITE,)).fetchone()
         rows=db.execute(f"""SELECT {key} AS name,
@@ -298,7 +298,7 @@ def interruptions(start:AwareDatetime,end:AwareDatetime):
         raise HTTPException(422,"31일 이내 구간을 선택하세요")
     with connect() as db:
         rows=db.execute("""SELECT i.point_id,i.start_at,i.end_at,i.kind,
-            CASE WHEN p.source='push' THEN 'push:'||(p.spec->>'gateway_id') WHEN p.source='bacnet' THEN 'bacnet-601' ELSE 'modbus-1' END AS device,
+            CASE WHEN p.spec->>'gateway_id'='_direct' THEN 'push:'||p.point_id WHEN p.source='push' THEN 'push:'||(p.spec->>'gateway_id') WHEN p.source='bacnet' THEN 'bacnet-601' ELSE 'modbus-1' END AS device,
             date_trunc('hour',start_at) AS bucket
             FROM data_issues i JOIN points p USING (site_id,point_id)
             WHERE site_id=%s AND start_at<%s AND end_at>=%s

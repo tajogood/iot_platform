@@ -131,6 +131,47 @@ def check():
         packet['message_id']=str(uuid4())
         packet['readings'][0]['point_id']=pid
         assert send(other)==200 and send(other,packet)==403
+        click('센서 관리')
+        click('+ 센서 등록')
+        page.get_by_label('통신 방식').select_option('direct')
+        direct_id='farm.house2.env.temp'
+        page.locator('input[name=point]').fill(direct_id)
+        page.locator('input[name=name]').fill('직접 온도')
+        page.get_by_label('JSON 측정값 경로').fill('data.temp')
+        click('신규 등록 실행')
+        sensor_key=page.locator('.sensorGuide code').inner_text()
+        click('센서 키 확인 완료')
+        endpoint='http://127.0.0.1:8000/api/v1/sensors/'+direct_id+'/push'
+        def post(sensor_key,payload,mid=None):
+            headers={'X-Sensor-Key':sensor_key}
+            if mid:
+                headers['X-Message-ID']=mid
+            return page.request.post(endpoint,headers=headers,data=payload).status
+        body={'data':{'temp':23.5}}
+        assert post(sensor_key,body)==403
+        click('관리 · 직접 온도')
+        page.get_by_label('사유').fill('직접 수신 시험')
+        click('시험 전환 실행')
+        expect(page.get_by_text('설정 저장 완료')).to_be_visible()
+        assert post(other,body)==401
+        assert post(sensor_key,{'value':1})==422
+        mid=str(uuid4())
+        assert post(sensor_key,body,mid)==200
+        assert post(sensor_key,body,mid)==200
+        assert post(sensor_key,{'data':{'temp':33}},mid)==409
+        click('새로고침')
+        expect(page.locator('tr').filter(has_text='직접 온도')).to_contain_text('23.5 degC')
+        click('관리 · 직접 온도')
+        click('센서 키 재발급')
+        fresh=page.locator('.sensorGuide code').inner_text()
+        click('센서 키 확인 완료')
+        assert post(sensor_key,body)==401
+        assert post(fresh,body)==200
+        page.get_by_label('작업 선택').select_option('disabled')
+        page.get_by_label('사유').fill('시험 종료')
+        click('사용 중지 실행')
+        expect(page.get_by_text('설정 저장 완료')).to_be_visible()
+        assert post(fresh,body)==403
         browser.close()
 
 

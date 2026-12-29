@@ -5,6 +5,7 @@ import asyncio
 from server.registry import manage, views, seed, distribute
 from server.quality import monitor
 from server.gateways import inbound
+from server.direct import direct
 from server import alerts, rules, reports, advice, ops
 from server.history import router, require_key
 from server.rollups import worker
@@ -90,6 +91,7 @@ app.middleware("http")(ops.protect)
 app.get("/healthz",include_in_schema=False)(ops.health)
 app.include_router(manage)
 app.include_router(inbound)
+app.include_router(direct)
 app.include_router(views, prefix="/api/v1", dependencies=[Depends(require_key)])
 app.include_router(router, prefix="/api/v1", dependencies=[Depends(require_key)])
 # Local console is only exposed via the loopback-bound demo service.

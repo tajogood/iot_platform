@@ -231,6 +231,8 @@ export function Console({ tab }: { tab: number }) {
 
 function Manage({ tab }: { tab: number }) {
   const [manual, setManual] = useState(tab !== 6)
+  const [issued,issue] = useState<{pid:string,token:string}>()
+  const endpoint = (pid:string) => location.origin+'/api/v1/sensors/'+pid+'/push'
   const [editing, setEditing] = useState(false)
   const [actor, A] = useState(''),
     [key, K] = useState(''),
@@ -259,6 +261,7 @@ function Manage({ tab }: { tab: number }) {
     })
     if (!res.ok) {
       if (!manual && [401,403].includes(res.status)) {
+        issue(undefined)
         setManual(true)
         D(undefined)
         setEditing(false)
@@ -337,19 +340,23 @@ function Manage({ tab }: { tab: number }) {
     const spec = sensor?.spec || {
       point_id: val('point'),
       name: val('name'),
-      source,
+      source:source==='direct'?'push':source,
+      ...(source==='direct'?{gateway_id:'_direct',value_path:val('value_path')}:{}),
       ...(source==='push'?{gateway_id:val('gateway')} : {}),
       address: num('address'),
       unit: val('unit'),
       interval_s: num('period'),
-      scale: source==='push'?1:num('scale'),
+      scale: push?1:num('scale'),
     }
     if (action === 'probe') {
       const result = await api('probe', 'POST', spec)
       M(result.ok ? '시험값 ' + result.reading.value + ' ' + spec.unit : '시험 실패 · 통신 주소를 확인하세요')
       return
     }
-    if (!sensor) await api('sensors', 'POST', spec)
+    if (!sensor) {
+      const result=await api('sensors', 'POST', spec)
+      if(result.token)issue({pid:spec.point_id,token:result.token})
+    }
     else {
       const revision = sensor.revision
       const safety =
@@ -380,7 +387,8 @@ function Manage({ tab }: { tab: number }) {
     await load()
     M('설정 저장 완료')
   }
-  const push = (sensor?.spec.source ?? source)==='push'
+  const direct = sensor?sensor.spec.gateway_id==='_direct':source==='direct'
+  const push = direct || (sensor?.spec.source ?? source)==='push'
   const options = !sensor
     ? push ? ['register'] : ['probe', 'register']
     : sensor.state === 'maintenance'
@@ -424,7 +432,7 @@ function Manage({ tab }: { tab: number }) {
       {tab === 6 && <div className="sensorHead">
         <b>센서 목록 {data && '· ' + data.points.length + '개'}</b>
         {!manual && <button disabled={busy} onClick={() => run(load)}>새로고침</button>}
-        <button value="new" disabled={busy || !data} onClick={() => {
+        <button value="new" disabled={busy || !data || !!issued} onClick={() => {
           I('')
           H(undefined)
           M('')
@@ -690,10 +698,17 @@ function Manage({ tab }: { tab: number }) {
           </form>
         </>
       )}
+      {issued && <div className="sensorGuide" style={{background:'#edf8f3',padding:16}}>
+        <b>센서 수신 키 · 지금만 표시됩니다</b>
+        <p>POST {endpoint(issued.pid)}</p>
+        <div>X-Sensor-Key　<code>{issued.token}</code></div>
+        <p>키를 장비에 저장한 뒤 목록에서 관리 → 시험 전환을 실행하세요.</p>
+        <button onClick={()=>issue(undefined)}>센서 키 확인 완료</button>
+      </div>}
       {data && tab === 6 && (
         <>
-          <div className="sensorGuide">등록 후 목록에서 관리 → 시험 전환을 선택하면 주기 수집이 시작됩니다.
-            기본 장비는 폴링 후 MQTT로 전송합니다. HTTP PUSH는 연결 장비가 직접 전송합니다.</div>
+          <div className="sensorGuide">등록 후 관리 → 시험 전환을 실행하세요.
+            기본 장비는 폴링 후 MQTT로 전송합니다. HTTP PUSH는 게이트웨이 또는 센서가 직접 전송합니다.</div>
           {editing && (
           <form key={id} className="sensorForm"
             onSubmit={(e) => {
@@ -704,19 +719,29 @@ function Manage({ tab }: { tab: number }) {
           >
             <button type="button" style={{float:'right'}} onClick={() => {setEditing(false);H(undefined);M('')}}>닫기</button>
             <b>{sensor ? sensor.name + ' · ' + id : '신규 센서'}</b>
+            {sensor && direct && <div className="sensorGuide">
+              <div>POST {endpoint(id)}</div>
+              <div>인증 헤더 X-Sensor-Key · 측정값 경로 {sensor.spec.value_path}</div>
+              <button type="button" disabled={busy||!!issued} onClick={()=>{
+                if(confirm('기존 키가 즉시 만료됩니다. 새 키를 발급할까요?'))void run(async()=>{
+                  const result=await api(path+'/rotate-key','POST')
+                  issue({pid:id,token:result.token})
+                })
+              }}>센서 키 재발급</button>
+            </div>}
             {!sensor && (
               <div className="fields">
                 {input('센서 ID', 'point', 'text', 'mediaart.hall.env.temp_c')}
                 {input('이름', 'name')}
                 <label>
                   통신 방식
-                  <select value={source} onChange={(e) => {F(e.target.value);U(e.target.value==='push'?'register':'probe');M('')}}>
-                    {['modbus', 'bacnet', 'contact','push'].map((x) => (
-                      <option key={x} value={x}>{x==='push'?'HTTP PUSH':x}</option>
+                  <select value={source} onChange={(e) => {F(e.target.value);U(['direct','push'].includes(e.target.value)?'register':'probe');M('')}}>
+                    {['modbus', 'bacnet', 'contact','push','direct'].map((x) => (
+                      <option key={x} value={x}>{x==='direct'?'센서 직접 PUSH':x==='push'?'게이트웨이 HTTP PUSH':x}</option>
                     ))}
                   </select>
                 </label>
-                {push ? <label>게이트웨이<select name="gateway" required>
+                {direct ? <label>JSON 측정값 경로<input name="value_path" required defaultValue="value" maxLength={120}/></label> : push ? <label>게이트웨이<select name="gateway" required>
                   <option value="">장비 선택</option>
                   {data.gateways.filter((g:Item)=>g.enabled).map((g:Item)=><option key={g.gateway_id} value={g.gateway_id}>{g.name} · {g.gateway_id}</option>)}
                 </select></label>:input('주소', 'address', 'number', '10')}
@@ -725,6 +750,9 @@ function Manage({ tab }: { tab: number }) {
                 {!push && input('배율', 'scale', 'number', '0.1')}
               </div>
             )}
+            {!sensor && direct && <div className="sensorGuide">
+              {'예시 JSON {"data":{"temp":23.5}} → 경로 data.temp · 주기는 예상 전송 간격입니다.'}
+            </div>}
             <div className="fields">
               <label>
                 작업 선택
@@ -790,11 +818,13 @@ function Manage({ tab }: { tab: number }) {
             · 버전 {data.revision}
           </p>
           <Table
-            cols={['센서', '상태', '수집 방식', '주기', '점검 종료', '설정']}
+            cols={['센서', '상태', '수집 방식', '최근 값', '수신 시각', '주기', '점검 종료', '설정']}
             rows={data.points.map((r: Item) => [
               r.name,
               states[r.state],
-              r.spec.source==='push'?r.spec.gateway_id+' · HTTP PUSH':'gw-01 · '+r.spec.source+' 폴링',
+              r.spec.gateway_id==='_direct'?'센서 직접 PUSH':r.spec.source==='push'?r.spec.gateway_id+' · HTTP PUSH':'gw-01 · '+r.spec.source+' 폴링',
+              r.value==null?'—':r.value+' '+r.spec.unit,
+              when(r.received_at),
               r.spec.interval_s + '초',
               when(r.maintenance_until),
               <button

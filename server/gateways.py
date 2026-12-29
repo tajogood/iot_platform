@@ -57,7 +57,8 @@ def listing():
                 p.spec->>'gateway_id' AS gid,p.state,r.ts,r.value,r.quality
                 FROM points p LEFT JOIN LATERAL
                 (SELECT ts,value,quality FROM readings WHERE site_id=p.site_id AND point_id=p.point_id
-                 ORDER BY ts DESC LIMIT 1) r ON true WHERE p.site_id=%s ORDER BY p.name""",(SITE,)):
+                 ORDER BY ts DESC LIMIT 1) r ON true WHERE p.site_id=%s
+                AND coalesce(p.spec->>'gateway_id','gw-01')!='_direct' ORDER BY p.name""",(SITE,)):
             by_id[p.pop("gid") or GATEWAY]["points"].append(p)
         return rows
 

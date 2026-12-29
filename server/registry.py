@@ -13,7 +13,7 @@ import time
 import uuid
 from datetime import date, timedelta
 
-from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request, Security
+from fastapi import Response, APIRouter, Body, Depends, Header, HTTPException, Request, Security
 from fastapi.security import APIKeyHeader
 from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
@@ -86,7 +86,7 @@ def log(db,pid,actor,kind,detail):
 def record(db,spec,state,actor,reason,create=False):
     db.execute("SELECT pg_advisory_xact_lock(317001)")
     pid=spec.point_id
-    if spec.source == "push" and not db.execute(
+    if spec.source == "push" and spec.gateway_id != "_direct" and not db.execute(
         "SELECT 1 FROM push_gateways WHERE site_id=%s AND gateway_id=%s",
         (SITE,spec.gateway_id)).fetchone():
         raise HTTPException(422,"등록된 게이트웨이를 선택하세요")
@@ -146,10 +146,32 @@ async def distribute(client):
         await asyncio.sleep(1)
 
 
+def issue_sensor_key(db,pid,response):
+    token=secrets.token_urlsafe(32)
+    db.execute("""INSERT INTO sensor_push_keys(site_id,point_id,digest) VALUES(%s,%s,%s)
+        ON CONFLICT(site_id,point_id) DO UPDATE SET digest=excluded.digest""",
+        (SITE,pid,hashlib.sha256(token.encode()).hexdigest()))
+    response.headers["Cache-Control"]="no-store"
+    return token
+
+
 @manage.post("/sensors")
-def create(spec:Sensor,actor=Depends(admin)):
+def create(spec:Sensor,response:Response,actor=Depends(admin)):
     with connect() as db:
-        return record(db,spec,"registered",actor,"등록",True)
+        result=record(db,spec,"registered",actor,"등록",True)
+        if spec.gateway_id=="_direct":
+            result["token"]=issue_sensor_key(db,spec.point_id,response)
+        return result
+
+
+@manage.post("/sensors/{pid}/rotate-key")
+def rotate_sensor_key(pid:str,response:Response,actor=Depends(admin)):
+    with connect() as db:
+        row=get(db,pid,True)
+        if row["spec"].get("gateway_id")!="_direct":
+            raise HTTPException(422,"직접 수신 센서만 키를 발급할 수 있습니다")
+        log(db,pid,actor,"센서 키 재발급",{})
+        return {"token":issue_sensor_key(db,pid,response)}
 
 
 @manage.post("/csv")
@@ -221,7 +243,7 @@ def discover(request:Request):
 @manage.get("/sensors")
 def listing():
     with connect() as db:
-        rows=db.execute("SELECT p.*,c.maintenance_until FROM points p JOIN point_configs c USING(revision) WHERE p.site_id=%s ORDER BY point_id",(SITE,)).fetchall()
+        rows=db.execute("SELECT p.*,c.maintenance_until,last_reading.value,last_reading.received_at             FROM points p JOIN point_configs c USING(revision)             LEFT JOIN LATERAL (SELECT value,received_at FROM readings                 WHERE site_id=p.site_id AND point_id=p.point_id ORDER BY ts DESC LIMIT 1)             last_reading ON true WHERE p.site_id=%s ORDER BY point_id",(SITE,)).fetchall()
         ack=db.execute("SELECT body,received_at FROM config_feedback WHERE request_id='config'").fetchone()
         for r in rows:
             r["due"]=[k for k in ("next_calibration","next_battery","warranty_until")

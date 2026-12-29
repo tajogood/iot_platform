@@ -210,3 +210,10 @@ CREATE TABLE IF NOT EXISTS advice_budget (
 CREATE TABLE IF NOT EXISTS platform_probe (
     site_id text PRIMARY KEY, checked_at timestamptz NOT NULL
 );
+
+-- Per-sensor keys are independent of the gateway credential and version history.
+CREATE TABLE IF NOT EXISTS sensor_push_keys (
+    site_id text NOT NULL, point_id text NOT NULL, digest text NOT NULL,
+    PRIMARY KEY(site_id,point_id),
+    FOREIGN KEY(site_id,point_id) REFERENCES points(site_id,point_id) ON DELETE CASCADE
+);
