@@ -45,3 +45,20 @@ footer{text-align:center}
 .fields label{flex:1 1 126px;min-width:0}
 .alerts input,.alerts select{display:block;background:white;border:1px solid #c8dad5;border-radius:8px;padding:10px;width:100%;min-width:0;margin-top:6px;font:inherit;color:#133d35}
 .alerts button[value]{background:#006957;color:white}
+main{max-width:1320px;padding-inline:3%}
+nav{display:flex;flex-wrap:wrap;gap:4px;padding:14px 0;border-bottom:1px solid #d5e1db}
+nav button,.console button{font:inherit;font-size:14px;font-weight:600;color:#345d54;background:transparent;border:0;cursor:pointer;padding:11px 13px;border-radius:9px}
+nav button:hover{background:#deeae6}
+nav [aria-current]{color:white;background:#006957}
+.summary{display:grid;grid-template-columns:repeat(3,1fr);gap:15px;margin-bottom:18px}
+.summary div{background:#fff;border:1px solid #dae6df;color:#476961;border-radius:16px;padding:20px;font-size:14px}
+.summary b{display:block;margin-top:8px;color:#103f39;font-size:25px;font-variant-numeric:tabular-nums}
+.console{overflow-wrap:anywhere}
+.console label{display:block;margin:12px 0;font-size:14px}
+.console input[type=month]{margin-left:10px;border:1px solid #c8dad5;padding:9px;border-radius:9px}
+.scroll{max-height:360px;overflow:auto;margin:16px 0}
+table{width:100%;border-collapse:collapse;font-size:14px;text-align:left;white-space:nowrap}
+th,td{padding:12px;border-bottom:1px solid #e2ede7}
+th{position:sticky;top:0;background:#edf5f1;color:#41665c}
+.console button{margin:3px}
+@media(max-width:680px){.summary{grid-template-columns:1fr 1fr;gap:7px}.summary div{padding:12px}.summary div:first-child{grid-column:1/-1}.summary b{font-size:19px}nav button{padding:9px;font-size:13px}.panel{padding:15px}}

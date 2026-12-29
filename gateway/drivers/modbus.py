@@ -8,7 +8,7 @@ from transport import POINT, CONTACT, ENERGY
 
 
 def read_only(sending, data):
-    if sending and len(data)==12 and data[7]==2 and data[8:10] in (b"\0\1",b"\0\2") and data[10:]==b"\0\1":
+    if sending and len(data)==12 and data[7]==2 and data[8:10] in (b"\0\1",b"\0\2",b"\0\3") and data[10:]==b"\0\1":
         return data
     if (sending and len(data)==12 and data[7]==4 and data[10:]==bytes([0,1])
             and 10 <= int.from_bytes(data[8:10],"big") <= 1009):

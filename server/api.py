@@ -4,7 +4,7 @@ from fastapi import FastAPI, Depends
 import asyncio
 from server.registry import manage, views, seed, distribute
 from server.quality import monitor
-from server import alerts, rules
+from server import alerts, rules, reports
 from server.history import router, require_key
 from server.rollups import worker
 from fastapi.staticfiles import StaticFiles
@@ -69,7 +69,7 @@ def points():
     from transport import TEMP, CONTACT, ENERGY
     with connect() as db:
         rows=db.execute("""
-            SELECT p.point_id,r.ts,r.value,r.quality,r.corrected,p.state FROM points p
+            SELECT p.point_id,p.name,p.spec->>'unit' AS unit,p.spec->>'interval_s' AS period,r.ts,r.value,r.quality,r.corrected,p.state FROM points p
             LEFT JOIN LATERAL (SELECT ts,value,quality,corrected FROM effective_readings
                WHERE site_id=p.site_id AND point_id=p.point_id ORDER BY ts DESC LIMIT 1) r ON true
             WHERE p.site_id=%s ORDER BY array_position(%s::text[],p.point_id),p.point_id""",

@@ -183,3 +183,9 @@ CREATE TABLE IF NOT EXISTS notification_jobs (
     last_error text, sent_at timestamptz, PRIMARY KEY(alert_id,tier)
 );
 CREATE INDEX IF NOT EXISTS notification_due ON notification_jobs(due) WHERE status='pending';
+
+ALTER TABLE point_configs ADD COLUMN IF NOT EXISTS maintenance_until timestamptz;
+CREATE TABLE IF NOT EXISTS console_users (
+    site_id text, actor text, role text NOT NULL CHECK(role IN ('viewer','operator','admin')),
+    digest text NOT NULL, PRIMARY KEY(site_id,actor)
+);

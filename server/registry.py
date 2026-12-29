@@ -1,6 +1,9 @@
 import asyncio
 import csv
 import hmac
+import hashlib
+import secrets
+from typing import Literal
 import io
 import json
 import os
@@ -12,7 +15,7 @@ from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request, Se
 from fastapi.security import APIKeyHeader
 from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
-from pydantic import Field, ValidationError
+from pydantic import AwareDatetime, Field, ValidationError
 
 from contracts import Sensor, Strict, BUILTINS, defaults
 from server.ingest import connect
@@ -22,9 +25,22 @@ from transport import CONFIG, ENERGY, SITE, CONTACT
 admin_key=APIKeyHeader(name="X-Admin-Key",auto_error=False)
 
 
-def admin(key: str | None=Security(admin_key), actor: str=Header(default="",alias="X-Actor",max_length=100)):
+def admin(request:Request, key: str | None=Security(admin_key), actor: str=Header(default="",alias="X-Actor",max_length=100)):
     secret=os.getenv("ADMIN_API_KEY")
-    if not secret or not key or not hmac.compare_digest(key.encode(),secret.encode()):
+    if not key:
+        raise HTTPException(403,"인증 키가 필요합니다")
+    if not secret or not hmac.compare_digest(key.encode(),secret.encode()):
+        with connect() as db:
+            user=db.execute("SELECT * FROM console_users WHERE site_id=%s AND actor=%s",
+                            (SITE,actor.strip())).fetchone()
+        route=request.scope["route"].path
+        allowed={"admin","operator","viewer"} if route in (
+            "/api/v1/manage/quality","/api/v1/manage/reports/{kind}") else {"admin"}
+        if route=="/api/v1/manage/alerts/{aid}/actions":
+            allowed.add("operator")
+        if user and user["role"] in allowed and hmac.compare_digest(
+                user["digest"],hashlib.sha256(key.encode()).hexdigest()):
+            return user["actor"]
         raise HTTPException(403,"관리자 키가 필요합니다")
     if not actor.strip():
         raise HTTPException(422,"작업자를 입력하세요")
@@ -180,7 +196,7 @@ def discover(request:Request):
 @manage.get("/sensors")
 def listing():
     with connect() as db:
-        rows=db.execute("SELECT * FROM points WHERE site_id=%s ORDER BY point_id",(SITE,)).fetchall()
+        rows=db.execute("SELECT p.*,c.maintenance_until FROM points p JOIN point_configs c USING(revision) WHERE p.site_id=%s ORDER BY point_id",(SITE,)).fetchall()
         ack=db.execute("SELECT body,received_at FROM config_feedback WHERE request_id='config'").fetchone()
         for r in rows:
             r["due"]=[k for k in ("next_calibration","next_battery","warranty_until")
@@ -210,6 +226,7 @@ class Change(Strict):
     state:str|None=None
     spec:Sensor|None=None
     restore:int|None=None
+    until:AwareDatetime|None=None
     field_value:float|None=None
     screen_value:float|None=None
     verified:bool=False
@@ -247,7 +264,34 @@ def change(pid:str,change:Change,actor=Depends(admin)):
             if not change.verified or change.field_value is None or change.screen_value is None:
                 raise HTTPException(422,"현장값과 화면값 대조 확인 필요")
             log(db,pid,actor,"시운전 확인",change.model_dump(mode="json",exclude={"spec"}))
-        return record(db,spec,state,actor,change.reason)
+        if prev=="maintenance":
+            raise HTTPException(409,"점검 종료 후 설정을 변경하세요")
+        if state=="maintenance":
+            now=db.execute("SELECT clock_timestamp() t").fetchone()["t"]
+            if not change.until or not now<change.until<=now+timedelta(days=31):
+                raise HTTPException(422,"31일 이내 점검 종료 시각을 지정하세요")
+        result=record(db,spec,state,actor,change.reason)
+        if state=="maintenance":
+            db.execute("UPDATE point_configs SET maintenance_until=%s WHERE revision=%s",
+                       (change.until,result["revision"]))
+        return result
+
+
+def resume_due(db,now):
+    rows=db.execute("""SELECT p.* FROM points p JOIN point_configs c USING(revision)
+        WHERE p.site_id=%s AND p.state='maintenance' AND c.maintenance_until<=%s
+        ORDER BY p.point_id FOR UPDATE OF p SKIP LOCKED""",(SITE,now)).fetchall()
+    for row in rows:
+        record(db,Sensor.model_validate(row["spec"]),"operating","system","점검 기간 만료")
+
+
+@manage.post("/sensors/{pid}/resume")
+def resume(pid:str,revision:int,actor=Depends(admin)):
+    with connect() as db:
+        row=get(db,pid,True)
+        if row["state"]!="maintenance" or row["revision"]!=revision:
+            raise HTTPException(409,"점검 상태를 다시 조회하세요")
+        return record(db,Sensor.model_validate(row["spec"]),"operating",actor,"점검 조기 종료")
 
 
 class Replacement(Strict):
@@ -263,6 +307,8 @@ class Replacement(Strict):
 def replace(pid:str,item:Replacement,actor=Depends(admin)):
     with connect() as db:
         cur=get(db,pid,True)
+        if cur["state"]=="maintenance":
+            raise HTTPException(409,"점검 종료 후 교체하세요")
         s=Sensor.model_validate(cur["spec"])
         if cur["revision"]!=item.revision or s.serial!=item.old_serial or item.new_serial==s.serial:
             raise HTTPException(409,"기기 번호 또는 버전 불일치")
@@ -276,3 +322,38 @@ def replace(pid:str,item:Replacement,actor=Depends(admin)):
         s.serial=item.new_serial
         log(db,pid,actor,"기기 교체",dict(**item.model_dump(),ts=ts.isoformat()))
         return record(db,s,"testing",actor,"교체 후 시험")
+
+
+class Account(Strict):
+    username:str=Field(pattern=r"^[a-zA-Z0-9_.-]{1,50}$")
+    role:Literal["viewer","operator","admin"]
+
+
+@manage.get("/accounts")
+def accounts():
+    with connect() as db:
+        return db.execute("SELECT actor,role FROM console_users WHERE site_id=%s ORDER BY actor",
+                          (SITE,)).fetchall()
+
+
+@manage.post("/accounts")
+def issue(account:Account,actor=Depends(admin)):
+    key=secrets.token_urlsafe(32)
+    if account.username=="system":
+        raise HTTPException(422,"예약된 사용자 이름입니다")
+    with connect() as db:
+        result=db.execute("""INSERT INTO console_users VALUES(%s,%s,%s,%s)
+            ON CONFLICT DO NOTHING RETURNING actor""",
+            (SITE,account.username,account.role,hashlib.sha256(key.encode()).hexdigest())).fetchone()
+        if not result:
+            raise HTTPException(409,"이미 등록된 사용자입니다")
+        log(db,"*",actor,"사용자 등록",account.model_dump())
+    return {"key":key}
+
+
+@manage.delete("/accounts/{username}")
+def revoke(username:str,actor=Depends(admin)):
+    with connect() as db:
+        db.execute("DELETE FROM console_users WHERE site_id=%s AND actor=%s",(SITE,username))
+        log(db,"*",actor,"사용자 키 폐기",{"username":username})
+    return {"revoked":True}

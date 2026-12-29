@@ -61,6 +61,8 @@ def codes(spec):
     pid=spec["point_id"]
     building,space,device,metric=pid.split(".")
     if spec["source"]=="contact":
+        if metric=="door":
+            return []
         return ["leak" if pid==CONTACT else metric]
     if spec["unit"]=="ppm":
         return ["co2"]
@@ -190,6 +192,8 @@ def watchdog(db,now,rules,points):
 def cycle(db,now,watch=True):
     if not db.execute("SELECT pg_try_advisory_xact_lock(417001) ok").fetchone()["ok"]:
         return 0
+    from server.registry import resume_due
+    resume_due(db,now)
     rules={r["code"]:r for r in db.execute("SELECT * FROM rules WHERE site_id=%s",(SITE,))}
     points={p["point_id"]:p for p in db.execute("""SELECT p.*,c.effective_at FROM points p
         JOIN point_configs c USING(revision) WHERE p.site_id=%s""",(SITE,))}

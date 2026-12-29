@@ -1,3 +1,4 @@
+import {Console, tabs} from './Console'
 import {Alerts} from './Alerts'
 import {Energy} from './Energy'
 import {Devices} from './Devices'
@@ -44,6 +45,7 @@ function Trend({rows}:{rows:Row[]}) {
 }
 
 function App(){
+  const [tab,select]=useState(0)
   const [rows,setRows]=useState<Row[]>([])
   const [failed,setFailed]=useState(false)
   const [now,setNow]=useState(Date.now())
@@ -68,7 +70,10 @@ function App(){
   const values=rows.flatMap(r=>r.value===null?[]:[r.value])
   return <main>
     <header><b><i>∿</i> 미디어아트관</b><span>모의 자료</span></header>
-    <h1>전력 현황</h1>
+    <nav>{tabs.map((t,i)=><button key={t} aria-current={tab===i?'page':undefined} onClick={()=>select(i)}>{t}</button>)}</nav>
+    <h1>{tab===0?'통합 현황':tabs[tab]}</h1>
+    <Console key={tab} tab={tab}/>
+    {tab===0&&<>
     <section>
       <article>
         <div className="top">제1전시실 · 냉난방 <strong className={valid?'ok':''}>{status}</strong></div>
@@ -85,7 +90,9 @@ function App(){
       <Trend rows={rows}/>
       <small>{values.length?'최저 '+Math.min(...values).toFixed(2)+' kW　 /　 최고 '+Math.max(...values).toFixed(2)+' kW':'정상 자료 없음'}</small>
     </div>
-    <Energy/>
+    <Energy/></>}
+    {tab===1&&<Energy/>}
+    {(tab===4||tab===9)&&<Alerts initialSettings={tab===9}/>}
     <footer>법정 소방설비의 경보를 따르세요.</footer>
   </main>
 }

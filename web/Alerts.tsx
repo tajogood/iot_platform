@@ -12,13 +12,13 @@ const steps = {open:'acknowledged',acknowledged:'acted',acted:'closed',closed:nu
 const format = (ts:string)=>new Date(ts).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',hour12:false})
 const editable=['hvac','power','co2','heat','exhibit','silent','gateway']
 
-export function Alerts(){
+export function Alerts({initialSettings=false}:{initialSettings?:boolean}){
   const [feed,setFeed]=useState<Feed>()
   const [failed,setFailed]=useState(false)
   const [selected,setSelected]=useState<Alert>()
   const [page,setPage]=useState(0)
   const [history,setHistory]=useState(false)
-  const [settings,setSettings]=useState(false)
+  const [settings,setSettings]=useState(initialSettings)
   const [rules,setRules]=useState<Rule[]>([])
   const [code,setCode]=useState('hvac')
   const [message,setMessage]=useState('')
