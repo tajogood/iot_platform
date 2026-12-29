@@ -115,6 +115,22 @@ def check():
         click('키 재발급')
         new_token=page.locator('.issued code').inner_text()
         assert send(token)==401 and send(new_token)==200
+        click('키 확인 완료')
+        click('수정')
+        page.get_by_label('설치 위치').fill('2동')
+        click('수정 저장')
+        expect(page.locator('.meta').filter(has_text='2동')).to_be_visible()
+        click('+ 게이트웨이 등록')
+        page.get_by_label('게이트웨이 ID').fill('gw-03')
+        page.get_by_label('장비명').fill('창고 수집기')
+        click('등록 및 키 발급')
+        other=page.locator('.issued code').inner_text()
+        click('키 확인 완료')
+        assert send(other)==401
+        url=url.replace('gw-02','gw-03')
+        packet['message_id']=str(uuid4())
+        packet['readings'][0]['point_id']=pid
+        assert send(other)==200 and send(other,packet)==403
         browser.close()
 
 

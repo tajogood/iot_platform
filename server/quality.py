@@ -217,8 +217,8 @@ def reception(start:AwareDatetime,end:AwareDatetime,
     if end<=start or start!=floor(start,3600) or end!=floor(end,3600):
         raise HTTPException(422,"시작·종료 시각을 정시로 지정하세요")
     key={"sensor":"r.point_id","space":"split_part(r.point_id,'.',2)",
-         "device":"CASE WHEN p.source='bacnet' THEN 'bacnet-601' ELSE 'modbus-1' END",
-         "gateway":"'gw-01'::text","all":"'demo'::text"}[group]
+         "device":"CASE WHEN p.source='push' THEN 'push:'||(p.spec->>'gateway_id') WHEN p.source='bacnet' THEN 'bacnet-601' ELSE 'modbus-1' END",
+         "gateway":"coalesce(p.spec->>'gateway_id','gw-01')","all":"'demo'::text"}[group]
     with connect() as db:
         limits=db.execute("SELECT * FROM quality_limits WHERE site_id=%s",(SITE,)).fetchone()
         rows=db.execute(f"""SELECT {key} AS name,
@@ -298,7 +298,7 @@ def interruptions(start:AwareDatetime,end:AwareDatetime):
         raise HTTPException(422,"31일 이내 구간을 선택하세요")
     with connect() as db:
         rows=db.execute("""SELECT i.point_id,i.start_at,i.end_at,i.kind,
-            CASE WHEN p.source='bacnet' THEN 'bacnet-601' ELSE 'modbus-1' END AS device,
+            CASE WHEN p.source='push' THEN 'push:'||(p.spec->>'gateway_id') WHEN p.source='bacnet' THEN 'bacnet-601' ELSE 'modbus-1' END AS device,
             date_trunc('hour',start_at) AS bucket
             FROM data_issues i JOIN points p USING (site_id,point_id)
             WHERE site_id=%s AND start_at<%s AND end_at>=%s
@@ -313,13 +313,15 @@ def interruptions(start:AwareDatetime,end:AwareDatetime):
         t=r["start_at"]
         i=bisect_left(arrivals,t-timedelta(seconds=125))
         gateway=i==len(arrivals) or arrivals[i]>t+timedelta(seconds=125)
-        key=(r["bucket"],GATEWAY if gateway else r["device"])
+        # gw-01 heartbeat gaps do not describe the independent HTTP senders.
+        key=(r["bucket"],GATEWAY if gateway and not r["device"].startswith("push:") else r["device"])
         item=groups.setdefault(key,dict(start=t,end=r["end_at"],target=key[1],sensors=set()))
         item["end"]=max(item["end"],r["end_at"])
         item["sensors"].add(r["point_id"])
     for item in groups.values():
         item["sensors"]=sorted(item["sensors"])
-        item["likely_cause"]=("게이트웨이 또는 인터넷" if item["target"]==GATEWAY
+        item["likely_cause"]=("PUSH 장비 또는 전송 경로 확인" if item["target"].startswith("push:")
+                              else "게이트웨이 또는 인터넷" if item["target"]==GATEWAY
                               else "장치 통신" if len(item["sensors"])>1 else "센서")
     return list(groups.values())
 
