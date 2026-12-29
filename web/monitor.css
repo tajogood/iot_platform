@@ -1,0 +1,12 @@
+.monitor .panel,.monitor .alert-tools{margin-bottom:16px}
+.monitor small{color:#486078;line-height:1.7}
+.monitor .alert-tools small{margin-right:auto}
+.monitor .healthy{background:#def6ec;color:#116749}
+.monitor .neutral{background:#edf1f7;color:#466078}
+.monitor .picked{background:#eff9fa}
+.monitor .warning,.monitor [role=alert]{background:#fff1e6;color:#973915}
+.monitor .top{flex-wrap:wrap;margin-bottom:8px;overflow-wrap:anywhere}
+.monitor td{padding:10px}
+.monitor .fields label:first-child{flex-grow:3}
+.monitor .scroll{max-height:350px}
+.monitor .panel{min-width:0}

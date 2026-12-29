@@ -6,6 +6,7 @@ from server.registry import manage, views, seed, distribute
 from server.quality import monitor
 from server.gateways import inbound
 from server.direct import direct
+from server.monitor import capture
 from server import alerts, rules, reports, advice, ops
 from server.history import router, require_key
 from server.rollups import worker
@@ -88,6 +89,7 @@ def points():
 
 
 app.middleware("http")(ops.protect)
+app.middleware("http")(capture)
 app.get("/healthz",include_in_schema=False)(ops.health)
 app.include_router(manage)
 app.include_router(inbound)

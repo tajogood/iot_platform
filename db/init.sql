@@ -217,3 +217,11 @@ CREATE TABLE IF NOT EXISTS sensor_push_keys (
     PRIMARY KEY(site_id,point_id),
     FOREIGN KEY(site_id,point_id) REFERENCES points(site_id,point_id) ON DELETE CASCADE
 );
+
+-- One bounded counter per registered sender, endpoint and rejection code.
+CREATE TABLE IF NOT EXISTS push_rejections (
+    site_id text NOT NULL, sender text NOT NULL, channel text NOT NULL,
+    code integer NOT NULL, attempts bigint NOT NULL DEFAULT 1,
+    last_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY(site_id,sender,channel,code)
+);

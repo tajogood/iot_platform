@@ -174,6 +174,35 @@ def check():
         click('사용 중지 실행')
         expect(page.get_by_text('설정 저장 완료')).to_be_visible()
         assert post(fresh,body)==403
+        click('수신 모니터')
+        expect(page.get_by_role('button',name='직접 온도',exact=True)).to_be_visible()
+        expect(page.locator('tr').filter(has_text='직접 온도')).to_contain_text('사용 중지')
+        click('직접 온도')
+        expect(page.get_by_label('최근 측정 추이')).to_be_visible()
+        click('선택한 송신처만 보기')
+        for code, count in [(401,2),(403,2),(409,1),(422,1)]:
+            record=page.locator('.monitor tr').filter(has_text='HTTP '+str(code))
+            expect(record).to_contain_text('farm.house2.env.temp')
+            expect(record).to_contain_text(str(count)+'건')
+        click('자동 갱신 정지')
+        page.get_by_label('센서 검색').fill('house2')
+        expect(page.get_by_role('button',name='1동 온도',exact=True)).to_have_count(0)
+        expect(page.get_by_role('button',name='직접 온도',exact=True)).to_be_visible()
+        click('자동 갱신 시작')
+        page.get_by_label('센서 검색').fill('')
+        click('전체 보기')
+        click('1동 온도')
+        expect(page.get_by_label('최근 측정 추이')).to_be_visible()
+        snapshot=page.evaluate("""async () => (await fetch('/api/v1/manage/sensors/monitor?point_id=farm.house2.env.temp',
+          {headers:{'X-Sensor-Console':'1'}})).json()""")
+        assert len(snapshot['history'])==2
+        assert all(s not in str(snapshot) for s in (key,token,fresh,sensor_key))
+        assert any(r['sender']=='gw-03' and r['code']==403 for r in snapshot['errors'])
+        assert page.evaluate("async () => (await fetch('/api/v1/manage/sensors/monitor')).status")==403
+        shot('06-monitor')
+        page.set_viewport_size({'width':390,'height':850})
+        expect(page.get_by_label('최근 측정 추이')).to_be_visible()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         browser.close()
 
 
