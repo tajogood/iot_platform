@@ -1,0 +1,52 @@
+name: mediaart-demo
+x-app: &app
+  build: .
+  restart: unless-stopped
+
+services:
+  db:
+    image: timescale/timescaledb:2.25.2-pg17
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Run sh start.sh first}
+    volumes:
+      - pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  broker:
+    image: eclipse-mosquitto:2.0.21
+    user: "${DEMO_UID}:${DEMO_GID}"
+    entrypoint: ["mosquitto", "-c", "/mosquitto/config/mosquitto.conf"]
+    volumes:
+      - ./deploy:/mosquitto/config:ro
+      - ./certs/broker:/certs:ro
+  meter:
+    <<: *app
+    environment:
+      BIND: 0.0.0.0
+    command: python -m simulator.meter
+  gateway:
+    <<: *app
+    command: python -m gateway.collect
+    volumes:
+      - queue:/app/state
+      - ./certs/gw-01:/app/certs:ro
+    depends_on: [meter, broker]
+  server:
+    <<: *app
+    command: python -m uvicorn server.api:app --host 0.0.0.0 --port 8000
+    environment:
+      DATABASE_URL: postgresql://postgres:${DB_PASSWORD}@db/postgres
+    volumes:
+      - ./certs/server:/app/certs:ro
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on:
+      db:
+        condition: service_healthy
+      broker:
+        condition: service_started
+volumes:
+  pg:
+  queue:

@@ -1,0 +1,22 @@
+"""One virtual input register. Its value changes every three seconds."""
+import os
+import time
+
+from pymodbus.datastore import ModbusDeviceContext, ModbusServerContext
+from pymodbus.server import StartTcpServer
+
+
+def power(slot):
+    return 400 + (slot * 17 % 83)
+
+
+class Meter(ModbusDeviceContext):
+    def getValues(self, func_code, address, count=1):
+        if (func_code, address, count) == (4, 0, 1):
+            return [power(int(time.time() // 3))]
+        return super().getValues(func_code, address, count)
+
+
+if __name__ == "__main__":
+    StartTcpServer(context=ModbusServerContext(devices={1: Meter()}, single=False),
+                   address=(os.getenv("BIND", "127.0.0.1"), 15020))
