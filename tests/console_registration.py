@@ -27,10 +27,9 @@ def check():
         page.wait_for_timeout(4500)
         shot('01-overview')
         click('센서 관리')
-        page.get_by_label('작업자 ID').fill('bootstrap')
-        page.get_by_label('관리자 키').fill(key)
-        click('조회')
-        click('새 센서')
+        expect(page.get_by_role('button', name='+ 센서 등록')).to_be_enabled()
+        expect(page.get_by_label('관리자 키')).to_have_count(0)
+        click('+ 센서 등록')
         name = '창고 습도'
         for field, value in dict(point='mediaart.storage.env.humidity', name=name,
                                  address='11', unit='%', scale='1').items():
@@ -41,7 +40,7 @@ def check():
         shot('02-register')
         click('신규 등록 실행')
         expect(page.get_by_text('설정 저장 완료')).to_be_visible()
-        click('조회')
+        click('새로고침')
         click('관리 · ' + name)
         expect(page.get_by_text(name + ' · mediaart.storage.env.humidity', exact=True)).to_be_visible()
         shot('03-saved')
@@ -51,14 +50,19 @@ def check():
         expect(page.get_by_text('설정 저장 완료')).to_be_visible()
         page.reload()
         click('센서 관리')
-        page.get_by_label('작업자 ID').fill('bootstrap')
-        page.get_by_label('관리자 키').fill(key)
-        click('조회')
+        expect(page.get_by_role('button', name='+ 센서 등록')).to_be_enabled()
+        expect(page.get_by_label('관리자 키')).to_have_count(0)
         expect(page.locator('tr').filter(has_text=name)).to_contain_text('시험 중')
         click('관리 · ' + name)
         page.get_by_label('작업 선택').select_option('operating')
         expect(page.get_by_label('현장값')).to_be_visible()
         shot('04-verify')
+        page.wait_for_function('''async () => {
+            const rows = await (await fetch('/local/points')).json()
+            return rows.some(r => r?.point_id === 'mediaart.storage.env.humidity'
+                                  && r.quality === 'good' && r.value != null)
+        }''', timeout=90000, polling=1500)
+        assert page.evaluate("async () => (await fetch('/api/v1/manage/sensors')).status") == 403
         browser.close()
 
 

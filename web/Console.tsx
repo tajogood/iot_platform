@@ -230,6 +230,8 @@ export function Console({ tab }: { tab: number }) {
 }
 
 function Manage({ tab }: { tab: number }) {
+  const [manual, setManual] = useState(tab !== 6)
+  const [editing, setEditing] = useState(false)
   const [actor, A] = useState(''),
     [key, K] = useState(''),
     [message, M] = useState(''),
@@ -246,14 +248,22 @@ function Manage({ tab }: { tab: number }) {
     [interval, V] = useState('month')
   const params = '?start=' + start + '&end=' + end
   async function api(path: string, method = 'GET', body?: Item, file?: string) {
-    if (!actor || !key || !/^[\w.-]+$/.test(actor))
+    if (manual && (!actor || !key || !/^[\w.-]+$/.test(actor)))
       throw Error('영문·숫자 작업자 ID와 관리자 키를 입력하세요')
     const res = await fetch('/api/v1/manage/' + path, {
       method,
-      headers: { 'X-Actor': actor, 'X-Admin-Key': key, 'Content-Type': 'application/json' },
+      headers: manual
+        ? { 'X-Actor': actor, 'X-Admin-Key': key, 'Content-Type': 'application/json' }
+        : { 'X-Sensor-Console': '1', 'Content-Type': 'application/json' },
       body: body ? JSON.stringify(body) : undefined,
     })
     if (!res.ok) {
+      if (!manual && [401,403].includes(res.status)) {
+        setManual(true)
+        D(undefined)
+        setEditing(false)
+        throw Error('센서 관리는 관리자 권한이 필요합니다. 관리자 계정으로 조회하세요.')
+      }
       const err = await res.json()
       throw Error(typeof err.detail === 'string' ? err.detail : '입력값과 센서 주소·단위를 확인하세요')
     }
@@ -293,11 +303,15 @@ function Manage({ tab }: { tab: number }) {
           )
     D(result)
     if (tab === 6) {
+      setEditing(false)
       I('')
       H(undefined)
       U('probe')
     }
   }
+  useEffect(() => {
+    if (tab === 6) void run(load)
+  }, [tab])
   const sensor = data?.points?.find((r: Item) => r.point_id === id)
   const path = 'sensors/' + id
   async function save(form: HTMLFormElement) {
@@ -405,6 +419,19 @@ function Manage({ tab }: { tab: number }) {
   )
   return (
     <div className="panel alerts console">
+      {tab === 6 && <div className="sensorHead">
+        <b>센서 목록 {data && '· ' + data.points.length + '개'}</b>
+        {!manual && <button disabled={busy} onClick={() => run(load)}>새로고침</button>}
+        <button value="new" disabled={busy || !data} onClick={() => {
+          I('')
+          H(undefined)
+          M('')
+          F('modbus')
+          U('probe')
+          setEditing(true)
+        }}>+ 센서 등록</button>
+      </div>}
+      {manual && <>
       <b>{tab === 9 ? '사용자별 작업 기록' : tabs[tab]}</b>
       <div className="fields">
         <label>
@@ -511,6 +538,7 @@ function Manage({ tab }: { tab: number }) {
       <button value="load" disabled={busy} onClick={() => run(load)}>
         조회
       </button>
+      </>}
       {tab === 8 &&
         ['csv', 'xlsx'].map((f) => (
           <button
@@ -662,52 +690,17 @@ function Manage({ tab }: { tab: number }) {
       )}
       {data && tab === 6 && (
         <>
-          <p>
-            게이트웨이 설정 ·{' '}
-            {data.application === 'applied'
-              ? '적용 완료'
-              : data.application === 'failed'
-                ? '적용 실패'
-                : '적용 대기'}{' '}
-            · 버전 {data.revision}
-          </p>
-          <Table
-            cols={['센서', '상태', '점검 종료', '설정']}
-            rows={data.points.map((r: Item) => [
-              r.name,
-              states[r.state],
-              when(r.maintenance_until),
-              <button
-                onClick={() =>
-                  run(async () => {
-                    const h = await api('sensors/' + r.point_id + '/history')
-                    I(r.point_id)
-                    H(h)
-                    U('probe')
-                  })
-                }
-              >
-                관리 · {r.name}
-              </button>,
-            ])}
-          />
-          <button
-            onClick={() => {
-              I('')
-              H(undefined)
-              U('probe')
-            }}
-          >
-            새 센서
-          </button>
-          <form
-            key={id}
+          <div className="sensorGuide">등록 후 목록에서 관리 → 시험 전환을 선택하면 주기 수집이 시작됩니다.
+            시험 읽기는 한 번만 실행합니다. 게이트웨이가 측정값을 MQTT로 서버에 전송합니다.</div>
+          {editing && (
+          <form key={id} className="sensorForm"
             onSubmit={(e) => {
               e.preventDefault()
               const f = e.currentTarget
               run(() => save(f))
             }}
           >
+            <button type="button" style={{float:'right'}} onClick={() => {setEditing(false);H(undefined);M('')}}>닫기</button>
             <b>{sensor ? sensor.name + ' · ' + id : '신규 센서'}</b>
             {!sensor && (
               <div className="fields">
@@ -780,6 +773,41 @@ function Manage({ tab }: { tab: number }) {
               {labels[action]} 실행
             </button>
           </form>
+          )}
+          <p role="status">{busy ? '처리 중…' : message}</p>
+          <p>
+            게이트웨이 설정 ·{' '}
+            {data.application === 'applied'
+              ? '적용 완료'
+              : data.application === 'failed'
+                ? '적용 실패'
+                : '적용 대기'}{' '}
+            · 버전 {data.revision}
+          </p>
+          <Table
+            cols={['센서', '상태', '수집 방식', '주기', '점검 종료', '설정']}
+            rows={data.points.map((r: Item) => [
+              r.name,
+              states[r.state],
+              r.spec.source + ' · 폴링',
+              r.spec.interval_s + '초',
+              when(r.maintenance_until),
+              <button
+                onClick={() =>
+                  run(async () => {
+                    const h = await api('sensors/' + r.point_id + '/history')
+                    I(r.point_id)
+                    H(h)
+                    setEditing(true)
+                    M('')
+                    U('probe')
+                  })
+                }
+              >
+                관리 · {r.name}
+              </button>,
+            ])}
+          />
           {history && (
             <Table
               cols={['변경 시각', '작업자', '내용']}
@@ -788,7 +816,7 @@ function Manage({ tab }: { tab: number }) {
           )}
         </>
       )}
-      <p role="status">{busy ? '처리 중…' : message}</p>
+      {(!data || tab !== 6) && <p role="status">{busy ? '처리 중…' : message}</p>}
     </div>
   )
 }

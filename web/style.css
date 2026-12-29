@@ -66,3 +66,11 @@ th{position:sticky;top:0;background:#edf5f1;color:#41665c}
 .advice .top{flex-wrap:wrap}
 .advice p{display:block;line-height:1.6}
 .advice [role=status]{color:#075e53;font-weight:600}
+
+.sensorHead{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.sensorHead b{margin-right:auto}
+.sensorGuide{line-height:1.65;font-size:14px;color:#365e57;margin-top:14px}
+.console .sensorForm .fields{clear:both}
+.console .sensorForm .fields label:first-child{flex-basis:235px}
+.console .sensorForm input[type=checkbox]{width:auto}
+.console [role=status]:empty{display:none}

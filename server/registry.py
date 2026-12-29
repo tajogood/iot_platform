@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import binascii
 import csv
 import hmac
 import hashlib
@@ -28,7 +30,23 @@ admin_key=APIKeyHeader(name="X-Admin-Key",auto_error=False)
 def admin(request:Request, key: str | None=Security(admin_key), actor: str=Header(default="",alias="X-Actor",max_length=100)):
     secret=os.getenv("ADMIN_API_KEY")
     if not key:
-        raise HTTPException(403,"인증 키가 필요합니다")
+        # Browser credentials only for the sensor console, never for other API calls.
+        route = request.scope["route"].path
+        if (os.getenv("CONSOLE_LOGIN") != "yes"
+                or request.headers.get("X-Sensor-Console") != "1"
+                or request.headers.get("Sec-Fetch-Site") != "same-origin"
+                or not (route == "/api/v1/manage/probe" or route == "/api/v1/manage/sensors"
+                        or route.startswith("/api/v1/manage/sensors/"))):
+            raise HTTPException(403,"인증 키가 필요합니다")
+        try:
+            scheme, token = request.headers.get("authorization", "").split()
+            actor, key = base64.b64decode(token, validate=True).decode().split(":", 1)
+            if scheme.lower() != "basic" or not key or not actor or actor != actor.strip():
+                raise ValueError()
+        except (ValueError, binascii.Error):
+            raise HTTPException(403,"관리자 로그인이 필요합니다")
+        if actor != "bootstrap":
+            secret = None
     if not secret or not hmac.compare_digest(key.encode(),secret.encode()):
         with connect() as db:
             user=db.execute("SELECT * FROM console_users WHERE site_id=%s AND actor=%s",
