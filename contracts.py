@@ -21,7 +21,8 @@ class Strict(BaseModel):
 class Sensor(Strict):
     point_id: str = Field(pattern=r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){3}$", max_length=150)
     name: str = Field(min_length=1, max_length=80)
-    source: Literal["modbus","bacnet","contact","counter"]
+    source: Literal["modbus","bacnet","contact","counter","push"]
+    gateway_id: str = Field(default="gw-01",pattern=r"^[a-z][a-z0-9_-]{1,47}$")
     address: int = Field(ge=0,le=1009)
     unit: Literal["degC","kW","kWh","bool","ppm","%","ug/m3","m3","count"]
     interval_s: int = Field(default=60, ge=1, le=3600)
@@ -48,6 +49,12 @@ class Sensor(Strict):
     def validate_spec(self):
         if self.low is not None and self.high is not None and self.low>=self.high:
             raise ValueError("정상 범위 오류")
+        if self.source == "push":
+            if self.gateway_id == "gw-01" or self.point_id in BUILTINS or self.scale != 1 or self.address != 0:
+                raise ValueError("PUSH 센서 설정 오류")
+            return self
+        if self.gateway_id != "gw-01":
+            raise ValueError("폴링 장비는 gw-01에 연결하세요")
         if self.point_id in BUILTINS:
             _, source, addr, unit, seconds, scale = BUILTINS[self.point_id]
             if (self.source,self.address,self.unit,self.interval_s,self.scale)!=(source,addr,unit,seconds,scale):

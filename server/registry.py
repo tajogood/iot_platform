@@ -36,7 +36,8 @@ def admin(request:Request, key: str | None=Security(admin_key), actor: str=Heade
                 or request.headers.get("X-Sensor-Console") != "1"
                 or request.headers.get("Sec-Fetch-Site") != "same-origin"
                 or not (route == "/api/v1/manage/probe" or route == "/api/v1/manage/sensors"
-                        or route.startswith("/api/v1/manage/sensors/"))):
+                        or route.startswith("/api/v1/manage/sensors/")
+                        or route == "/api/v1/manage/gateways" or route.startswith("/api/v1/manage/gateways/"))):
             raise HTTPException(403,"인증 키가 필요합니다")
         try:
             scheme, token = request.headers.get("authorization", "").split()
@@ -85,6 +86,10 @@ def log(db,pid,actor,kind,detail):
 def record(db,spec,state,actor,reason,create=False):
     db.execute("SELECT pg_advisory_xact_lock(317001)")
     pid=spec.point_id
+    if spec.source == "push" and not db.execute(
+        "SELECT 1 FROM push_gateways WHERE site_id=%s AND gateway_id=%s",
+        (SITE,spec.gateway_id)).fetchone():
+        raise HTTPException(422,"등록된 게이트웨이를 선택하세요")
     for component in spec.components:
         if get(db,component)["spec"]["unit"]!="kW":
             raise HTTPException(422,"전력 포인트만 합산할 수 있습니다")
@@ -116,7 +121,7 @@ def seed(db):
 
 def snapshot():
     with connect() as db:
-        rows=db.execute("SELECT revision,spec,state FROM points WHERE site_id=%s ORDER BY point_id",
+        rows=db.execute("SELECT revision,spec,state FROM points WHERE site_id=%s AND source!='push' ORDER BY point_id",
                         (SITE,)).fetchall()
     return dict(revision=max(r["revision"] for r in rows),
                 sensors=[r["spec"] for r in rows if r["state"] in ("testing","operating","maintenance")])
@@ -203,6 +208,8 @@ def ask(request,data):
 
 @manage.post("/probe")
 def probe(spec:Sensor,request:Request):
+    if spec.source=="push":
+        raise HTTPException(422,"PUSH 센서는 송신 장비에서 전송하세요")
     return ask(request,{"probe":spec.model_dump(mode="json")})
 
 
@@ -219,14 +226,15 @@ def listing():
         for r in rows:
             r["due"]=[k for k in ("next_calibration","next_battery","warranty_until")
                       if r["spec"].get(k) and date.fromisoformat(r["spec"][k])<=date.today()+timedelta(days=30)]
-        revision=max(r["revision"] for r in rows)
+        revision=max(r["revision"] for r in rows if r["source"]!="push")
         result="pending"
         if ack:
             if not ack["body"]["ok"]:
                 result="failed"
             elif ack["body"]["revision"]==revision:
                 result="applied"
-        return dict(points=rows,feedback=ack,revision=revision,application=result)
+        gateways=db.execute("SELECT gateway_id,name,enabled FROM push_gateways WHERE site_id=%s ORDER BY name",(SITE,)).fetchall()
+        return dict(points=rows,gateways=gateways,feedback=ack,revision=revision,application=result)
 
 
 @manage.get("/sensors/{pid}/history")
@@ -275,6 +283,8 @@ def change(pid:str,change:Change,actor=Depends(admin)):
             spec=Sensor.model_validate(old["spec"])
         if spec.point_id!=pid or spec.unit!=current["spec"]["unit"] or spec.serial!=current["spec"]["serial"]:
             raise HTTPException(422,"포인트 ID와 단위는 유지하고 기기 번호는 교체 API를 사용하세요")
+        if spec.gateway_id != current["spec"].get("gateway_id","gw-01"):
+            raise HTTPException(422,"게이트웨이 변경 시 새 센서를 등록하세요")
         mapping=("source","address","scale")
         if any(getattr(spec,k)!=current["spec"][k] for k in mapping) and state not in ("registered","testing"):
             raise HTTPException(422,"통신 설정 변경 시 시험 상태가 필요합니다")

@@ -42,7 +42,11 @@ def flag(db,r,kind):
 
 def save(db, payload):
     msg = Message.model_validate_json(payload)
-    key = SITE, GATEWAY, msg.message_id
+    return store_message(db,msg,payload)
+
+
+def store_message(db,msg,payload):
+    key = SITE, msg.gateway_id, msg.message_id
     digest = hashlib.sha256(payload).digest()
     new = db.execute("INSERT INTO ingest_messages(site_id,gateway_id,message_id,digest) "
                      "VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING message_id",
@@ -54,7 +58,7 @@ def save(db, payload):
             raise ValueError("메시지 ID 충돌")
         return msg.message_id
     # Keep the isolated bulk replay path. Normal packets use conflict-safe inserts.
-    replay = os.getenv("REPLAY_TEST") == "1" and all(
+    replay = msg.gateway_id == GATEWAY and os.getenv("REPLAY_TEST") == "1" and all(
         re.fullmatch(r"demo\.load\.m[0-9]{3}\.kw",r.point_id) for r in msg.readings)
     if replay:
         with db.cursor().copy("COPY readings(site_id,point_id,ts,message_id,value,quality) FROM STDIN") as cp:
@@ -65,8 +69,8 @@ def save(db, payload):
         from contracts import BUILTINS
         ids={r.point_id for r in msg.readings}
         unknown=ids-set(BUILTINS)
-        if unknown:
-            known=db.execute("SELECT point_id FROM points WHERE site_id=%s AND point_id=ANY(%s)",
+        if unknown and msg.gateway_id == GATEWAY:
+            known=db.execute("SELECT point_id FROM points WHERE site_id=%s AND source!='push' AND point_id=ANY(%s)",
                              (SITE,list(unknown))).fetchall()
             if unknown-{r["point_id"] for r in known}:
                 raise ValueError("등록되지 않은 포인트")

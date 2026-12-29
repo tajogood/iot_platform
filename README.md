@@ -125,3 +125,32 @@ python -m pytest -s tests
 ```
 
 [2단계 시험과 재현 방법](docs/stage2.md) · [1단계 시험 기록](docs/stage1.md) · [설계](docs/design.md) · [기본 가정](docs/assumptions.md) · [개발 지침](PROMPT.md)
+
+## 게이트웨이 관리와 HTTP PUSH
+
+기본 gw-01은 기존 Modbus·BACnet 폴링 및 MQTT 경로를 유지합니다. 추가 장비는 HTTP PUSH 방식입니다. Codespaces 기존 설치는 `git pull --ff-only && sh start.sh`로 갱신하고 브라우저를 새로고침하세요. 기존 데이터 볼륨은 유지합니다.
+
+1. 관리자로 **게이트웨이 관리 → + 게이트웨이 등록**에서 ID(예: gw-02), 장비명, 위치, 지연 기준을 입력합니다. 키는 한 번만 표시하며 장비의 비밀 저장소에 보관하세요.
+2. **센서 관리 → + 센서 등록**에서 통신 방식 HTTP PUSH를 선택하고 연결 장비와 센서 ID(예: farm.house1.env.temp), 단위와 예상 수신 주기를 지정합니다. 송신 측에서 단위 변환까지 마친 값을 보냅니다. 주기는 서버가 장비를 호출하는 주기가 아닙니다.
+3. 등록 후 관리에서 시험 전환을 실행합니다. 시험·운영·점검 상태만 수신하며 게이트웨이 관리에서 연결 센서와 최근 값을 확인합니다. 현장 대조 후 운영으로 전환하세요.
+4. 수신 중지는 해당 장비의 모든 전송을 거부합니다. 키 재발급 시 기존 키가 즉시 만료됩니다. 마지막 유효 전송 또는 heartbeat 이후 지연 기준을 넘기면 지연으로 표시합니다. 화면은 15초마다 갱신합니다.
+
+### 전송 예시
+
+아래는 같은 호스트에서 실행하는 시험 예입니다. 장비 키를 환경변수 GW_KEY로 설정합니다. 별도 장비 연결에는 인증된 사설망과 HTTPS가 필요합니다. Compose는 기본적으로 localhost로 제한되며 Codespaces의 비공개 포트에는 GitHub 인증도 필요합니다. 외부 공개 및 실제 설비 연결은 이 시험 범위에 포함하지 않습니다.
+
+```python
+from datetime import datetime, timezone
+import json, os, uuid, urllib.request
+
+base = "http://127.0.0.1:8000/api/v1/gateways/gw-02/"
+batch = {"message_id": str(uuid.uuid4()), "readings": [{
+    "point_id": "farm.house1.env.temp", "ts": datetime.now(timezone.utc).isoformat(),
+    "value": 22.7, "quality": "good"
+}]}
+req = urllib.request.Request(base+"readings", data=json.dumps(batch).encode(),
+    headers={"Content-Type":"application/json", "X-Gateway-Key":os.environ["GW_KEY"]})
+print(urllib.request.urlopen(req, timeout=10).read())
+```
+
+POST readings는 요청당 1~100건입니다. 측정 시각은 시간대를 포함하고 서버 기준 과거 7일~미래 5초 범위입니다. 응답이 유실되면 같은 UUID와 내용으로 재시도합니다. 동일 UUID로 내용을 바꾸면 409, 인증 실패는 401, 수신 중지 또는 소속·상태 오류는 403입니다. 데이터가 없는 동안 같은 장비 키로 POST heartbeat를 본문 없이 호출할 수 있습니다. 새 장비에 MQTT 인증서나 브로커 권한을 자동 발급하지 않습니다.

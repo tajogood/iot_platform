@@ -77,8 +77,15 @@ CREATE TABLE IF NOT EXISTS points (
         ('registered','testing','operating','maintenance','disabled')),
     PRIMARY KEY(site_id,point_id), UNIQUE(site_id,name)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS points_address ON points(site_id,source,address)
-    WHERE state!='disabled';
+CREATE UNIQUE INDEX IF NOT EXISTS polling_address ON points(site_id,source,address)
+    WHERE state!='disabled' AND source!='push';
+DROP INDEX IF EXISTS points_address;
+CREATE TABLE IF NOT EXISTS push_gateways(
+    site_id text NOT NULL, gateway_id text NOT NULL, name text NOT NULL, location text NOT NULL,
+    token_digest text NOT NULL, enabled boolean NOT NULL DEFAULT true,
+    last_seen timestamptz, timeout_s integer NOT NULL, revision bigint NOT NULL DEFAULT 1,
+    PRIMARY KEY(site_id,gateway_id), UNIQUE(site_id,name)
+);
 CREATE TABLE IF NOT EXISTS point_configs (
     revision bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, site_id text NOT NULL,
     point_id text NOT NULL, spec jsonb NOT NULL, state text NOT NULL,

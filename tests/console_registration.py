@@ -63,6 +63,58 @@ def check():
                                   && r.quality === 'good' && r.value != null)
         }''', timeout=90000, polling=1500)
         assert page.evaluate("async () => (await fetch('/api/v1/manage/sensors')).status") == 403
+        from datetime import datetime, timezone
+        from uuid import uuid4
+        click('게이트웨이 관리')
+        click('+ 게이트웨이 등록')
+        page.get_by_label('게이트웨이 ID').fill('gw-02')
+        page.get_by_label('장비명').fill('농장 수집기')
+        page.get_by_label('설치 위치').fill('1동')
+        click('등록 및 키 발급')
+        token = page.locator('.issued code').inner_text()
+        click('키 확인 완료')
+        url = 'http://127.0.0.1:8000/api/v1/gateways/gw-02/'
+        def send(key, data=None):
+            response = page.request.post(url + ('heartbeat' if data is None else 'readings'),
+                                         headers={'X-Gateway-Key':key},data=data)
+            return response.status
+        assert send(token)==200
+        click('센서 관리')
+        click('+ 센서 등록')
+        page.get_by_label('통신 방식').select_option('push')
+        page.locator('select[name=gateway]').select_option('gw-02')
+        pid='farm.house1.env.temp'
+        page.locator('input[name=point]').fill(pid)
+        page.locator('input[name=name]').fill('1동 온도')
+        click('신규 등록 실행')
+        expect(page.get_by_text('설정 저장 완료')).to_be_visible()
+        packet=dict(message_id=str(uuid4()),readings=[dict(point_id=pid,
+                    ts=datetime.now(timezone.utc).isoformat(),value=22.7,quality='good')])
+        assert send(token,packet)==403
+        click('관리 · 1동 온도')
+        page.get_by_label('사유').fill('수신 검사')
+        click('시험 전환 실행')
+        expect(page.get_by_text('설정 저장 완료')).to_be_visible()
+        assert send(token,packet)==200
+        assert send(token,packet)==200
+        packet['readings'][0]['value']=99
+        assert send(token,packet)==409
+        packet['readings'][0]['point_id']='mediaart.storage.env.humidity'
+        assert send(token,packet)==403
+        click('게이트웨이 관리')
+        click('연결 센서 1개 보기')
+        expect(page.get_by_text('22.7 degC')).to_be_visible()
+        shot('05-gateways')
+        page.on('dialog',lambda d:d.accept())
+        click('수신 중지')
+        expect(page.get_by_text('수신 재개',exact=True)).to_be_enabled()
+        assert send(token)==403
+        click('수신 재개')
+        expect(page.get_by_text('수신 중지',exact=True)).to_be_enabled()
+        assert send(token)==200
+        click('키 재발급')
+        new_token=page.locator('.issued code').inner_text()
+        assert send(token)==401 and send(new_token)==200
         browser.close()
 
 

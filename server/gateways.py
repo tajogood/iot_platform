@@ -1,0 +1,152 @@
+"""HTTP gateway management and device-authenticated ingestion."""
+from datetime import datetime, timezone, timedelta
+import hashlib
+import hmac
+import secrets
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Response
+from psycopg.errors import UniqueViolation
+from pydantic import Field, AwareDatetime
+
+from contracts import Strict
+from server.ingest import Reading, connect, store_message
+from server.registry import admin, log, manage
+from transport import GATEWAY, SITE
+
+inbound = APIRouter(prefix="/api/v1/gateways")
+
+
+class Profile(Strict):
+    name: str = Field(min_length=1, max_length=80)
+    location: str = Field(max_length=120, default="")
+    timeout_s: int = Field(ge=30, le=86400, default=180)
+
+
+class NewGateway(Profile):
+    gateway_id: str = Field(pattern=r"^[a-z][a-z0-9_-]{1,47}$")
+
+
+class Update(Profile):
+    revision: int
+    action: Literal["edit", "rotate", "pause", "resume"]
+
+
+def digest(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+@manage.get("/gateways")
+def listing():
+    with connect() as db:
+        last = db.execute("""SELECT max(received_at) AS ts FROM gateway_status
+                             WHERE site_id=%s AND gateway_id=%s""", (SITE,GATEWAY)).fetchone()
+        rows = [dict(gateway_id=GATEWAY,name="기본 게이트웨이",location="모의 장비",
+                     timeout_s=125,last_seen=last["ts"],enabled=True,protocol="MQTT")]
+        rows.extend(db.execute("""SELECT gateway_id,name,location,timeout_s,enabled,
+            last_seen,revision,'HTTP PUSH' AS protocol FROM push_gateways
+            WHERE site_id=%s ORDER BY gateway_id""",(SITE,)).fetchall())
+        by_id = {r["gateway_id"]:r for r in rows}
+        for row in rows:
+            row["points"] = []
+            row["status"] = ("중지" if not row["enabled"] else "수신 대기" if not row["last_seen"]
+                             else "지연" if datetime.now(timezone.utc)-row["last_seen"] >
+                             timedelta(seconds=row["timeout_s"]) else "연결됨")
+        for p in db.execute("""SELECT p.name,p.point_id,p.spec->>'unit' AS unit,
+                p.spec->>'gateway_id' AS gid,p.state,r.ts,r.value,r.quality
+                FROM points p LEFT JOIN LATERAL
+                (SELECT ts,value,quality FROM readings WHERE site_id=p.site_id AND point_id=p.point_id
+                 ORDER BY ts DESC LIMIT 1) r ON true WHERE p.site_id=%s ORDER BY p.name""",(SITE,)):
+            by_id[p.pop("gid") or GATEWAY]["points"].append(p)
+        return rows
+
+
+@manage.post("/gateways")
+def create(item: NewGateway, response: Response, actor=Depends(admin)):
+    gid = item.gateway_id
+    if gid == GATEWAY:
+        raise HTTPException(409,"기본 장비 ID는 사용할 수 없습니다")
+    token = secrets.token_urlsafe(32)
+    try:
+        with connect() as db:
+            db.execute("""INSERT INTO push_gateways
+                (site_id,gateway_id,name,location,timeout_s,token_digest) VALUES(%s,%s,%s,%s,%s,%s)""",
+                (SITE,gid,item.name,item.location,item.timeout_s,digest(token)))
+            log(db,"gateway:"+gid,actor,"등록",item.model_dump())
+    except UniqueViolation:
+        raise HTTPException(409,"게이트웨이 ID 또는 이름이 중복됩니다")
+    response.headers["Cache-Control"] = "no-store"
+    return {"token":token}
+
+
+@manage.put("/gateways/{gid}")
+def update(gid:str, item:Update, response: Response, actor=Depends(admin)):
+    token = secrets.token_urlsafe(32) if item.action=="rotate" else None
+    try:
+        with connect() as db:
+            row = db.execute("""UPDATE push_gateways SET name=%s,location=%s,timeout_s=%s,
+                token_digest=coalesce(%s,token_digest),enabled=coalesce(%s,enabled),
+                last_seen=CASE WHEN %s THEN NULL ELSE last_seen END, revision=revision+1
+                WHERE site_id=%s AND gateway_id=%s AND revision=%s RETURNING revision""",
+                (item.name,item.location,item.timeout_s,digest(token) if token else None,
+                 {"pause":False,"resume":True}.get(item.action),item.action in ("resume","rotate"),
+                 SITE,gid,item.revision)).fetchone()
+            if not row:
+                raise HTTPException(409,"게이트웨이 목록을 새로고침하세요")
+            log(db,"gateway:"+gid,actor,item.action,item.model_dump())
+    except UniqueViolation:
+        raise HTTPException(409,"이미 사용 중인 이름입니다")
+    response.headers["Cache-Control"] = "no-store"
+    return {"token":token}
+
+
+class PushReading(Reading):
+    ts: AwareDatetime = Field(strict=False)
+
+
+class Batch(Strict):
+    message_id: UUID
+    readings: list[PushReading] = Field(min_length=1,max_length=100)
+    gateway_id: str = ""
+
+
+def authenticate(db,gid,key):
+    row = db.execute("""SELECT token_digest,enabled FROM push_gateways
+        WHERE site_id=%s AND gateway_id=%s FOR UPDATE""",(SITE,gid)).fetchone()
+    if not row or not key or not hmac.compare_digest(row["token_digest"],digest(key)):
+        raise HTTPException(401,"장비 키를 확인하세요")
+    if not row["enabled"]:
+        raise HTTPException(403,"수신 중지 상태입니다")
+    db.execute("UPDATE push_gateways SET last_seen=clock_timestamp() WHERE site_id=%s AND gateway_id=%s",
+               (SITE,gid))
+
+
+@inbound.post("/{gid}/heartbeat")
+def heartbeat(gid:str, x_gateway_key:str=Header(default="")):
+    with connect() as db:
+        authenticate(db,gid,x_gateway_key)
+    return {"ok":True}
+
+
+@inbound.post("/{gid}/readings")
+def ingest(gid:str,batch:Batch,x_gateway_key:str=Header(default="")):
+    if batch.gateway_id and batch.gateway_id!=gid:
+        raise HTTPException(422,"게이트웨이 ID 불일치")
+    batch.gateway_id=gid
+    with connect() as db:
+        authenticate(db,gid,x_gateway_key)
+        ids = {r.point_id for r in batch.readings}
+        allowed = db.execute("""SELECT point_id FROM points WHERE site_id=%s AND source='push'
+            AND spec->>'gateway_id'=%s AND state IN ('testing','operating','maintenance')
+            AND point_id=ANY(%s) ORDER BY point_id FOR SHARE""",(SITE,gid,list(ids))).fetchall()
+        if len(allowed)!=len(ids):
+            raise HTTPException(403,"연결 센서와 시험 또는 운영 상태를 확인하세요")
+        now=datetime.now(timezone.utc)
+        if any(not now-timedelta(days=7)<=r.ts<=now+timedelta(seconds=5) for r in batch.readings):
+            raise HTTPException(422,"측정 시각 범위 오류")
+        try:
+            mid=store_message(db,batch,batch.model_dump_json().encode())
+        except ValueError as exc:
+            raise HTTPException(409,str(exc))
+    return {"message_id":mid}

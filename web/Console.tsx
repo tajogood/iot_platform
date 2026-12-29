@@ -338,10 +338,11 @@ function Manage({ tab }: { tab: number }) {
       point_id: val('point'),
       name: val('name'),
       source,
+      ...(source==='push'?{gateway_id:val('gateway')} : {}),
       address: num('address'),
       unit: val('unit'),
       interval_s: num('period'),
-      scale: num('scale'),
+      scale: source==='push'?1:num('scale'),
     }
     if (action === 'probe') {
       const result = await api('probe', 'POST', spec)
@@ -379,12 +380,13 @@ function Manage({ tab }: { tab: number }) {
     await load()
     M('설정 저장 완료')
   }
+  const push = (sensor?.spec.source ?? source)==='push'
   const options = !sensor
-    ? ['probe', 'register']
+    ? push ? ['register'] : ['probe', 'register']
     : sensor.state === 'maintenance'
-      ? ['probe', 'resume']
+      ? push ? ['resume'] : ['probe', 'resume']
       : [
-          'probe',
+          ...(push?[]:['probe']),
           'restore',
           'replace',
           ...(sensor.state === 'disabled' ? [] : ['disabled']),
@@ -691,7 +693,7 @@ function Manage({ tab }: { tab: number }) {
       {data && tab === 6 && (
         <>
           <div className="sensorGuide">등록 후 목록에서 관리 → 시험 전환을 선택하면 주기 수집이 시작됩니다.
-            시험 읽기는 한 번만 실행합니다. 게이트웨이가 측정값을 MQTT로 서버에 전송합니다.</div>
+            기본 장비는 폴링 후 MQTT로 전송합니다. HTTP PUSH는 연결 장비가 직접 전송합니다.</div>
           {editing && (
           <form key={id} className="sensorForm"
             onSubmit={(e) => {
@@ -708,16 +710,19 @@ function Manage({ tab }: { tab: number }) {
                 {input('이름', 'name')}
                 <label>
                   통신 방식
-                  <select value={source} onChange={(e) => F(e.target.value)}>
-                    {['modbus', 'bacnet', 'contact'].map((x) => (
-                      <option key={x}>{x}</option>
+                  <select value={source} onChange={(e) => {F(e.target.value);U(e.target.value==='push'?'register':'probe');M('')}}>
+                    {['modbus', 'bacnet', 'contact','push'].map((x) => (
+                      <option key={x} value={x}>{x==='push'?'HTTP PUSH':x}</option>
                     ))}
                   </select>
                 </label>
-                {input('주소', 'address', 'number', '10')}
+                {push ? <label>게이트웨이<select name="gateway" required>
+                  <option value="">장비 선택</option>
+                  {data.gateways.filter((g:Item)=>g.enabled).map((g:Item)=><option key={g.gateway_id} value={g.gateway_id}>{g.name} · {g.gateway_id}</option>)}
+                </select></label>:input('주소', 'address', 'number', '10')}
                 {input('단위', 'unit', 'text', 'degC')}
                 {input('주기 (초)', 'period', 'number', '60')}
-                {input('배율', 'scale', 'number', '0.1')}
+                {!push && input('배율', 'scale', 'number', '0.1')}
               </div>
             )}
             <div className="fields">
@@ -776,7 +781,7 @@ function Manage({ tab }: { tab: number }) {
           )}
           <p role="status">{busy ? '처리 중…' : message}</p>
           <p>
-            게이트웨이 설정 ·{' '}
+            gw-01 설정 ·{' '}
             {data.application === 'applied'
               ? '적용 완료'
               : data.application === 'failed'
@@ -789,7 +794,7 @@ function Manage({ tab }: { tab: number }) {
             rows={data.points.map((r: Item) => [
               r.name,
               states[r.state],
-              r.spec.source + ' · 폴링',
+              r.spec.source==='push'?r.spec.gateway_id+' · HTTP PUSH':'gw-01 · '+r.spec.source+' 폴링',
               r.spec.interval_s + '초',
               when(r.maintenance_until),
               <button
@@ -800,7 +805,7 @@ function Manage({ tab }: { tab: number }) {
                     H(h)
                     setEditing(true)
                     M('')
-                    U('probe')
+                    U(r.source==='push'?(r.state==='maintenance'?'resume':r.state==='testing'?'operating':r.state==='operating'?'maintenance':'testing'):'probe')
                   })
                 }
               >

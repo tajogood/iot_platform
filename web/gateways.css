@@ -1,0 +1,7 @@
+.fleet{min-width:0}
+.fleet .gateway,.fleet .issued{margin-top:16px;border:1px solid #dae4ec;border-radius:14px;padding:18px}
+.fleet .issued,.fleet .online{background:#e4f7ef;color:#075e53}
+.fleet .meta{font-size:14px;color:#4b6576;line-height:1.9;margin:9px 0}
+.fleet code{display:block;background:#eff5fa;color:#184361;padding:12px;border-radius:8px;overflow-wrap:anywhere}
+.fleet [role=alert]{color:#a32b17}
+.fleet .scroll{max-width:100%}

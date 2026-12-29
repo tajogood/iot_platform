@@ -1,3 +1,4 @@
+import { Gateways } from './Gateways'
 import { Icon, Showcase } from './Showcase'
 import { Console, tabs } from './Console'
 import { Alerts } from './Alerts'
@@ -103,13 +104,15 @@ function App() {
           </svg>
           LARIX
         </div>
-        {[...tabs, '전시관 시연'].map((name, i) => (
+        {[0,1,2,3,4,5,11,6,7,8,9,10].map(i => {
+          const name = i===11?'게이트웨이 관리':i===10?'전시관 시연':tabs[i]
+          return (
           <React.Fragment key={name}>
-            {[0, 4, 6, 10].includes(i) && (
+            {[0, 4, 11, 10].includes(i) && (
               <div className="group">
                 {
                   (
-                    { 0: '모니터링', 4: '운영 대응', 6: '시설 관리', 10: '시뮬레이션' } as Record<
+                    { 0: '모니터링', 4: '운영 대응', 11: '장비 관리', 10: '시뮬레이션' } as Record<
                       number,
                       string
                     >
@@ -118,11 +121,11 @@ function App() {
               </div>
             )}
             <button aria-current={tab === i ? 'page' : undefined} onClick={() => navigate(i)}>
-              <Icon n={i} />
+              <Icon n={i===11?9:i} />
               {name}
             </button>
           </React.Fragment>
-        ))}
+        )})}
       </nav>
       <main>
         <header>
@@ -132,13 +135,13 @@ function App() {
           <span>모의 자료</span>
         </header>
         <div className="pageTitle">
-          <h1>{tab === 10 ? '전시관 시연' : tab === 0 ? '통합 현황' : tabs[tab]}</h1>
+          <h1>{tab === 11 ? '게이트웨이 관리' : tab === 10 ? '전시관 시연' : tab === 0 ? '통합 현황' : tabs[tab]}</h1>
           <button onClick={() => navigate(tab === 10 ? 0 : 10)}>
             <Icon n={tab === 10 ? 0 : 10} />
             {tab === 10 ? '현황으로 복귀' : '시연 모드'}
           </button>
         </div>
-        {tab === 10 ? (
+        {tab === 11 ? <Gateways/> : tab === 10 ? (
           <>
             <div className="demoNote">시연 전용 · 가상 전시관 4개 공간 · 수집 기록과 분리됨</div>
             <Showcase />
