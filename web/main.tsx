@@ -1,3 +1,4 @@
+import {Energy} from './Energy'
 import {Devices} from './Devices'
 import * as React from 'react'
 import {useEffect, useRef, useState} from 'react'
@@ -9,7 +10,7 @@ import {CanvasRenderer} from 'echarts/renderers'
 echarts.use([LineChart, GridComponent, TooltipComponent, CanvasRenderer])
 import './style.css'
 
-type Row = {ts: string, value: number|null, quality: 'good'|'comm_error'}
+type Row = {ts: string, value: number|null, quality: 'good'|'comm_error'|'stale'|'out_of_range'}
 const clock = new Intl.DateTimeFormat('ko-KR', {
   timeZone:'Asia/Seoul', hourCycle:'h23',hour:'2-digit',minute:'2-digit',second:'2-digit'
 })
@@ -49,7 +50,7 @@ function App(){
     let active=true
     async function poll(){
       try {
-        const response=await fetch('/api/v1/current',{cache:'no-store',signal:AbortSignal.timeout(2500)})
+        const response=await fetch('/local/current',{cache:'no-store',signal:AbortSignal.timeout(2500)})
         if(!response.ok) throw Error()
         const data=await response.json()
         if(active){setRows(data.readings);setFailed(false)}
@@ -61,7 +62,7 @@ function App(){
   },[])
   const last=rows.at(-1)
   const status=failed?'서버 연결 실패':!last?'수신 대기':now-Date.parse(last.ts)>5000?'자료 지연':
-    last.quality==='comm_error'?'전력계 통신 실패':'정상 수신'
+    last.quality==='stale'?'자료 지연':last.quality==='out_of_range'?'측정 범위 초과':last.quality==='comm_error'?'전력계 통신 실패':'정상 수신'
   const valid=status==='정상 수신'
   const values=rows.flatMap(r=>r.value===null?[]:[r.value])
   return <main>
@@ -82,6 +83,7 @@ function App(){
       <Trend rows={rows}/>
       <small>{values.length?'최저 '+Math.min(...values).toFixed(2)+' kW　 /　 최고 '+Math.max(...values).toFixed(2)+' kW':'정상 자료 없음'}</small>
     </div>
+    <Energy/>
     <footer>법정 소방설비의 경보를 따르세요.</footer>
   </main>
 }

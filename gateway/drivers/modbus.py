@@ -4,11 +4,11 @@ from pymodbus.client import ModbusTcpClient
 from pymodbus.exceptions import ModbusException
 
 from gateway.outbox import utc
-from transport import POINT, CONTACT
+from transport import POINT, CONTACT, ENERGY
 
 
 def read_only(sending, data):
-    if sending and (len(data) != 12 or data[7] not in (2, 4) or data[8:] != b"\0\0\0\1"):
+    if sending and (len(data) != 12 or (data[7], data[8:]) not in {(2, b"\0\0\0\1"), (4, b"\0\0\0\1"), (4, b"\0\1\0\2")}):
         raise ValueError("모의 장비 읽기 범위를 벗어난 요청")
     return data
 
@@ -26,6 +26,11 @@ def sample(meter, point=POINT):
             reply = meter.read_input_registers(0, count=1, device_id=1)
             if not reply.isError() and len(reply.registers) == 1:
                 value = reply.registers[0] / 100
+        elif point == ENERGY:
+            reply = meter.read_input_registers(1, count=2, device_id=1)
+            if not reply.isError() and len(reply.registers) == 2:
+                high, low = reply.registers
+                value = (high * 65536 + low) / 1000
         elif point == CONTACT:
             reply = meter.read_discrete_inputs(0, count=1, device_id=1)
             if not reply.isError() and reply.bits:

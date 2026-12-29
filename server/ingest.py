@@ -10,7 +10,7 @@ import psycopg
 from psycopg.rows import dict_row
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from transport import ACK, DATA, GATEWAY, POINT, TEMP, CONTACT, SITE, STATUS
+from transport import ACK, DATA, ENERGY, GATEWAY, POINT, TEMP, CONTACT, SITE, STATUS
 
 
 class Reading(BaseModel):
@@ -49,7 +49,7 @@ def save(db, payload):
         return msg.message_id
     with db.cursor().copy("COPY readings(site_id,point_id,ts,message_id,value,quality) FROM STDIN") as cp:
         for r in msg.readings:
-            if r.point_id not in (POINT, TEMP, CONTACT) and not (
+            if r.point_id not in (POINT, TEMP, CONTACT, ENERGY) and not (
                 os.getenv("REPLAY_TEST") == "1" and
                 re.fullmatch(r"demo\.load\.m[0-9]{3}\.kw", r.point_id)
             ):
@@ -57,6 +57,8 @@ def save(db, payload):
             if (r.value is None) != (r.quality == "comm_error"):
                 raise ValueError("품질과 값 불일치")
             cp.write_row((SITE, r.point_id, r.ts, msg.message_id, r.value, r.quality))
+    from server.rollups import enqueue
+    enqueue(db, msg.readings)
     return msg.message_id
 
 

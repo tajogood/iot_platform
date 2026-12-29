@@ -1,6 +1,9 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
-from fastapi import FastAPI
+from fastapi import FastAPI, Depends
+import asyncio
+from server.history import router, require_key
+from server.rollups import worker
 from fastapi.staticfiles import StaticFiles
 from transport import DATA, STATUS, POINT, SITE, GATEWAY, start
 from server.ingest import Receiver, connect
@@ -12,9 +15,12 @@ async def lifespan(app):
         db.execute(Path("db/init.sql").read_text())
     receiver = Receiver()
     client = start("server", (DATA, STATUS), receiver)
+    task = asyncio.create_task(worker())
     try:
         yield
     finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
         client.disconnect()
         client.loop_stop()
         if receiver.db:
@@ -24,7 +30,7 @@ async def lifespan(app):
 app = FastAPI(title="미디어아트관 모의 전력계", lifespan=lifespan)
 
 
-@app.get("/api/v1/current")
+@router.get("/current")
 def current():
     with connect() as db:
         rows = db.execute("SELECT ts AT TIME ZONE 'UTC' AS utc, value, quality FROM readings "
@@ -35,7 +41,7 @@ def current():
                               quality=r["quality"]) for r in reversed(rows)]}
 
 
-@app.get("/api/v1/gateways/gw-01")
+@router.get("/gateways/gw-01")
 def status():
     with connect() as db:
         return db.execute("""
@@ -45,13 +51,16 @@ def status():
             ORDER BY received_at DESC LIMIT 1""", (SITE, GATEWAY)).fetchone() or {"offline": True}
 
 
-@app.get("/api/v1/points")
+@router.get("/points")
 def points():
-    from transport import TEMP, CONTACT
+    from transport import TEMP, CONTACT, ENERGY
     with connect() as db:
         return [db.execute("SELECT point_id, ts, value, quality FROM readings WHERE "
                            "site_id=%s AND point_id=%s ORDER BY ts DESC LIMIT 1",
-                           (SITE, point)).fetchone() for point in (POINT, TEMP, CONTACT)]
+                           (SITE, point)).fetchone() for point in (POINT, TEMP, CONTACT, ENERGY)]
 
 
+app.include_router(router, prefix="/api/v1", dependencies=[Depends(require_key)])
+# Local console is only exposed via the loopback-bound demo service.
+app.include_router(router, prefix="/local", include_in_schema=False)
 app.mount("/", StaticFiles(directory="web/dist", html=True))

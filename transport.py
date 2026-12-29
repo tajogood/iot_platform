@@ -25,3 +25,4 @@ def start(identity, topic, handler):
 STATUS = ROOT + "status"
 CONTACT = "mediaart.exhibition1.safety.leak"
 TEMP = "mediaart.exhibition1.env.temp_c"
+ENERGY = "mediaart.exhibition1.hvac.energy_kwh"

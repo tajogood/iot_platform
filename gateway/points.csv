@@ -2,3 +2,4 @@ point_id,driver,unit,interval_s
 mediaart.exhibition1.hvac.power_kw,modbus_input,kW,1
 mediaart.exhibition1.safety.leak,modbus_contact,bool,1
 mediaart.exhibition1.env.temp_c,bacnet,degC,2
+mediaart.exhibition1.hvac.energy_kwh,modbus_counter,kWh,60

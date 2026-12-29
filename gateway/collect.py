@@ -11,10 +11,10 @@ import time
 from gateway.drivers.bacnet import Temperature
 from gateway.drivers.modbus import client, sample
 from gateway.outbox import Outbox, accept_ack, utc
-from transport import ACK, GATEWAY, POINT, CONTACT, TEMP, STATUS, start
+from transport import ACK, GATEWAY, POINT, CONTACT, TEMP, ENERGY, STATUS, start
 
 DEMO = {POINT: ("modbus_input", "kW"), CONTACT: ("modbus_contact", "bool"),
-        TEMP: ("bacnet", "degC")}
+        TEMP: ("bacnet", "degC"), ENERGY: ("modbus_counter", "kWh")}
 
 
 def settings(path):

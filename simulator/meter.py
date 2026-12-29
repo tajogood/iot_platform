@@ -16,6 +16,10 @@ class Meter(ModbusDeviceContext):
             return [bool(int(time.time() // 6) % 2)]
         if (func_code, address, count) == (4, 0, 1):
             return [power(int(time.time() // 3))]
+        if (func_code, address, count) == (4, 1, 2):
+            # Deterministic synthetic Wh counter with a separate base load.
+            wh = 500000 + 72 * (int(time.time() // 60) - 28000000)
+            return [wh >> 16, wh & 65535]
         return super().getValues(func_code, address, count)
 
 

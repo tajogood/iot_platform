@@ -13,7 +13,7 @@ export function Devices(){
     let active=true
     async function refresh(){
       const load=async (path:string)=>{
-        const response=await fetch('/api/v1/'+path,{cache:'no-store',signal:AbortSignal.timeout(2500)})
+        const response=await fetch('/local/'+path,{cache:'no-store',signal:AbortSignal.timeout(2500)})
         if(!response.ok) throw Error()
         return response.json()
       }
@@ -36,6 +36,7 @@ export function Devices(){
   const body=health?.body
   return <div className="devices">
     <div><small>전시실 온도 · BACnet/IP</small><b>{label(readings[1],false)}</b></div>
+    <div><small>누적 전력량 · Modbus TCP</small><b>{!readings[3]?"수신 대기":readings[3].quality!=="good"?"통신 확인 필요":Date.now()-Date.parse(readings[3].ts)>150000?"자료 지연":readings[3].value?.toFixed(3)+" kWh"}</b></div>
     <div><small>누수 접점 · Modbus TCP</small><b className={readings[2]?.value===1?'alarm':''}>{label(readings[2],true)}</b></div>
     <div><small>GW-01 · 1분마다 보고</small>
       <b>{!health?'조회 대기':health.offline?'상태 미수신':body?.low_disk?'저장 공간 부족':

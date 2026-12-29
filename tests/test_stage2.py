@@ -11,7 +11,7 @@ from gateway.collect import settings
 from gateway.drivers import modbus
 from gateway.drivers.bacnet import Temperature
 from gateway.outbox import Outbox
-from transport import POINT, CONTACT
+from transport import POINT, CONTACT, ENERGY
 
 
 def test_invalid_csv(tmp_path):
@@ -21,7 +21,7 @@ def test_invalid_csv(tmp_path):
     with pytest.raises(ValueError, match="2행"):
         settings(f)
     f.write_text(text + text.splitlines()[1] + "\n")
-    with pytest.raises(ValueError, match="5행"):
+    with pytest.raises(ValueError, match=f"{len(text.splitlines())+1}행"):
         settings(f)
 
 
@@ -64,7 +64,7 @@ def test_wire(monkeypatch):
     monkeypatch.setattr(socket.socket, "sendto", inspect)
     meter = modbus.client()
     try:
-        for p in (POINT, CONTACT)*5:
+        for p in (POINT, CONTACT, ENERGY)*5:
             assert modbus.sample(meter, p)["quality"] == "good"
     finally:
         meter.close()
@@ -79,7 +79,7 @@ def test_wire(monkeypatch):
 
     asyncio.run(read())
     print("Modbus", [d[7] for d in tcp], "BACnet", [d.hex() for d in udp])
-    assert [d[7] for d in tcp] == [4, 2]*5
+    assert [d[7] for d in tcp] == [4, 2, 4]*5
     assert len(udp) == 5
     for d in udp:
         # Original-Unicast, local NPDU, unsegmented Confirmed-Request, ReadProperty
