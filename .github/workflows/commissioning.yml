@@ -1,0 +1,41 @@
+name: Docker commissioning
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/commissioning.yml'
+      - 'tests/compose.sh'
+      - 'deploy/**'
+      - 'Dockerfile'
+      - 'compose.yaml'
+      - 'start.sh'
+      - 'requirements.txt'
+permissions:
+  contents: read
+jobs:
+  commissioning:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      COMPOSE_PROJECT_NAME: acceptance-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fresh install and data collection
+        run: sh tests/compose.sh install
+      - name: Backup and restore to separate database
+        run: sh tests/compose.sh restore
+      - name: Stop collection and rotate gateway trust
+        run: sh tests/compose.sh replace
+      - name: Verify signed upgrade and rollback
+        run: sh tests/compose.sh update
+      - name: Diagnostics
+        if: failure()
+        run: |
+          docker compose ps -a
+          docker compose logs --tail 45 server broker gateway backup
+      - name: Remove disposable stack
+        if: always()
+        run: docker compose down -v --remove-orphans

@@ -24,24 +24,30 @@ id=$(printf '%s\n' "$loaded" | sed -n 's/^Loaded image ID: //p')
 printf '%s\n' "$id" | grep -Eq '^sha256:[0-9a-f]{64}$'
 docker image tag "$previous" "iot-gateway-rollback:local"
 ready() {
-  docker compose exec -T server python - <<'PY'
+  docker compose exec -T server python - "$since" <<'PY'
+import sys
 from server.ingest import connect
 from transport import SITE, GATEWAY
 with connect() as db:
     row=db.execute("""SELECT 1 FROM gateway_status WHERE site_id=%s AND gateway_id=%s
-        AND received_at>now()-interval '75 seconds'
+        AND received_at>to_timestamp(%s)
         AND EXISTS (SELECT 1 FROM config_feedback WHERE request_id='config'
-          AND received_at>now()-interval '75 seconds' AND body->>'ok'='true'
+          AND received_at>to_timestamp(%s) AND body->>'ok'='true'
           AND (body->>'revision')::bigint=(SELECT max(revision) FROM points))
         AND EXISTS (SELECT 1 FROM readings WHERE site_id=%s AND quality='good'
-          AND received_at>now()-interval '10 seconds') LIMIT 1""",(SITE,GATEWAY,SITE)).fetchone()
+          AND received_at>to_timestamp(%s) AND received_at>now()-interval '10 seconds') LIMIT 1""",(SITE,GATEWAY,sys.argv[1],sys.argv[1],SITE,sys.argv[1])).fetchone()
     raise SystemExit(0 if row else 1)
 PY
 }
+# Stop first so an earlier heartbeat cannot qualify a replacement.
+docker compose stop gateway
+since=$(docker compose exec -T db psql -XAt -U postgres -c 'SELECT extract(epoch FROM clock_timestamp())') || {
+  docker compose start gateway
+  exit 1
+}
 if apply "$id"; then
-  sleep 76
   for n in $(seq 1 40); do
-    if ready; then echo "Gateway update verified"; exit 0; fi
+    if [ "$(docker inspect --format '{{.Image}}' "$(docker compose ps -q gateway)")" = "$id" ] && ready; then echo "Gateway update verified"; exit 0; fi
     sleep 2
   done
 fi
