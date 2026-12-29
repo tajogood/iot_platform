@@ -10,7 +10,7 @@ import {CanvasRenderer} from 'echarts/renderers'
 echarts.use([LineChart, GridComponent, TooltipComponent, CanvasRenderer])
 import './style.css'
 
-type Row = {ts: string, value: number|null, quality: 'good'|'comm_error'|'stale'|'out_of_range'}
+type Row = {corrected:boolean,ts: string, value: number|null, quality: 'good'|'comm_error'|'stale'|'out_of_range'}
 const clock = new Intl.DateTimeFormat('ko-KR', {
   timeZone:'Asia/Seoul', hourCycle:'h23',hour:'2-digit',minute:'2-digit',second:'2-digit'
 })
@@ -72,7 +72,7 @@ function App(){
       <article>
         <div className="top">제1전시실 · 냉난방 <strong className={valid?'ok':''}>{status}</strong></div>
         <div className="number"><output data-ts={last?.ts}>{valid?last?.value?.toFixed(2):'—'}</output> kW</div>
-        마지막 측정　{last?time(last.ts)+' KST':'—'}
+        {last?.corrected?'보정 · ':''}마지막 측정　{last?time(last.ts)+' KST':'—'}
       </article>
       <aside><b>전력계 정보</b>
         <p>수집 장치 <b>GW-01</b></p><p>통신 방식 <b>Modbus TCP</b></p><p>수집 주기 <b>1초</b></p>

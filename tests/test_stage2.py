@@ -85,3 +85,44 @@ def test_wire(monkeypatch):
         # Original-Unicast, local NPDU, unsegmented Confirmed-Request, ReadProperty
         assert d[:2] == bytes.fromhex("810a") and d[4:6] == bytes.fromhex("0104")
         assert d[6] & 0xfc == 0 and d[9] == 12
+
+
+@pytest.mark.skipif(os.getenv("WIRE_TEST") != "1",reason="local simulator ports required")
+def test_additional_sensor_frames(monkeypatch):
+    from contracts import Sensor
+    from gateway.collect import read
+    tcp,udp=[],[]
+    guard=modbus.read_only
+    original=socket.socket.sendto
+
+    def capture(out,packet):
+        if out:
+            tcp.append(bytes(packet))
+        return guard(out,packet)
+
+    def inspect(sock,data,*args):
+        if sock.getsockname()[1]==47811:
+            udp.append(bytes(data))
+        return original(sock,data,*args)
+
+    monkeypatch.setattr(modbus,"read_only",capture)
+    monkeypatch.setattr(socket.socket,"sendto",inspect)
+
+    async def check():
+        sensor=Temperature()
+        meter=modbus.client()
+        spec=Sensor(point_id="mediaart.test.env.temp",name="모의 온도",source="modbus",
+                    address=10,unit="degC",scale=0.1)
+        try:
+            assert (await read(spec,meter,sensor))[0]==235
+            assert await sensor.discover()
+            assert await sensor.read(2)==24.5
+        finally:
+            sensor.close()
+            meter.close()
+    asyncio.run(check())
+    print("Additional requests", [d.hex() for d in tcp+udp])
+    assert len(tcp)==1 and tcp[0][7:]==bytes.fromhex("04000a0001")
+    assert len(udp)==2
+    assert udp[0][:2]==bytes.fromhex("810a") and udp[0][6:8]==bytes.fromhex("1008")
+    assert udp[1][:2]==bytes.fromhex("810a") and udp[1][6] & 0xfc==0 and udp[1][9]==12

@@ -21,9 +21,18 @@ def require_key(key: str | None = Security(key_header)):
         raise HTTPException(401, "유효한 연동 키가 필요합니다")
 
 
+def metadata(point_id):
+    if point_id in PERIOD:
+        return PERIOD[point_id],UNIT[point_id]
+    with connect() as db:
+        row=db.execute("SELECT spec FROM points WHERE site_id=%s AND point_id=%s",
+                       (SITE,point_id)).fetchone()
+    if not row:
+        raise HTTPException(404,"등록되지 않은 포인트")
+    return row["spec"]["interval_s"],row["spec"]["unit"]
+
+
 def validate(point_id, start, end):
-    if point_id not in PERIOD:
-        raise HTTPException(404, "등록되지 않은 포인트")
     if end <= start or end-start > timedelta(days=2200):
         raise HTTPException(422, "시작과 종료 시각을 확인하세요. 최대 2,200일입니다.")
 
@@ -40,7 +49,8 @@ def aggregate(point_id, start, end, interval):
     count = (hi-lo)//timedelta(seconds=seconds)
     if count > 5000:
         raise HTTPException(422, "집계 구간이 5,000개를 넘습니다. 더 큰 단위를 선택하세요.")
-    expected = seconds // PERIOD[point_id]
+    period,unit=metadata(point_id)
+    expected = max(1,seconds // period)
     with connect() as db:
         rows = db.execute(f"SELECT * FROM readings_{interval} WHERE site_id=%s AND point_id=%s "
                           "AND bucket>=%s AND bucket<%s", (SITE,point_id,lo,hi)).fetchall()
@@ -61,8 +71,8 @@ def aggregate(point_id, start, end, interval):
             value = r["total"]/n if n else None
         output.append(dict(ts=label(ts), value=value, valid_count=n, expected=expected,
                            minimum=r["minimum"] if r else None, maximum=r["maximum"] if r else None,
-                           coverage=coverage, comparable=value is not None and coverage>=0.8))
-    return dict(site_id=SITE,point_id=point_id,unit=UNIT[point_id],interval=interval,
+                           coverage=coverage, corrected=bool(r and r["corrected"]), comparable=value is not None and coverage>=0.8))
+    return dict(site_id=SITE,point_id=point_id,unit=unit,interval=interval,
                 from_ts=label(lo),to_ts=label(hi),simulated=True,
                 statistic="usage" if point_id==ENERGY else "mean",
                 missing_ratio=1-received/(expected*count),readings=output)
@@ -87,15 +97,15 @@ def trends(start: AwareDatetime, end: AwareDatetime, point_id: str = POINT):
         unit = "15m" if duration<=7*86400 else "1h" if duration<=90*86400 else "1d"
         return aggregate(point_id,start,end,unit)
     with connect() as db:
-        rows = db.execute("SELECT ts,value,quality FROM readings WHERE site_id=%s AND "
+        rows = db.execute("SELECT ts,value,quality,raw_value,raw_quality,corrected FROM effective_readings WHERE site_id=%s AND "
                           "point_id=%s AND ts>=%s AND ts<%s ORDER BY ts",
                           (SITE,point_id,start,end)).fetchall()
-    period = PERIOD[point_id]
+    period,unit = metadata(point_id)
     slots = {int(r["ts"].timestamp()//period) for r in rows if r["quality"]=="good"}
     expected = int((end-timedelta(microseconds=1)).timestamp()//period)-int(start.timestamp()//period)+1
     for r in rows:
         r["ts"] = label(r["ts"])
-    return dict(site_id=SITE,point_id=point_id,unit=UNIT[point_id],interval="raw",
+    return dict(site_id=SITE,point_id=point_id,unit=unit,interval="raw",
                 statistic="reading",simulated=True,missing_ratio=1-len(slots)/expected,readings=rows)
 
 

@@ -8,5 +8,8 @@ fi
 if ! grep -q "^READ_API_KEYS=." .env; then
   printf "\nREAD_API_KEYS=%s\n" "$(openssl rand -hex 32)" >>.env
 fi
+if ! grep -q "^ADMIN_API_KEY=." .env; then
+  printf "\nADMIN_API_KEY=%s\n" "$(openssl rand -hex 32)" >>.env
+fi
 sh deploy/certs.sh
 docker compose up --build -d

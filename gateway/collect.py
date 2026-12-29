@@ -1,3 +1,7 @@
+import uuid
+from pathlib import Path
+from contracts import Sensor, Snapshot, defaults
+from transport import CONFIG
 import asyncio
 import csv
 import json
@@ -13,6 +17,7 @@ from gateway.drivers.modbus import client, sample
 from gateway.outbox import Outbox, accept_ack, utc
 from transport import ACK, GATEWAY, POINT, CONTACT, TEMP, ENERGY, STATUS, start
 
+STATE = Path(os.getenv("GATEWAY_STATE","state"))
 DEMO = {POINT: ("modbus_input", "kW"), CONTACT: ("modbus_contact", "bool"),
         TEMP: ("bacnet", "degC"), ENERGY: ("modbus_counter", "kWh")}
 
@@ -41,8 +46,33 @@ def settings(path):
     return result
 
 
-async def collect(point, interval, outbox, devices):
-    sensor = None
+async def read(spec, meter, bac):
+    ts = utc()
+    if spec.source == "bacnet":
+        raw = await bac.read(spec.address)
+    elif spec.point_id in DEMO:
+        row = await asyncio.to_thread(sample, meter, spec.point_id)
+        if row["value"] is None:
+            raise OSError("장치 통신 실패")
+        raw = row["value"]/spec.scale
+    else:
+        response = await asyncio.to_thread(meter.read_input_registers, spec.address,
+                                           count=1,device_id=1)
+        if response.isError() or not response.registers:
+            raise OSError("장치 통신 실패")
+        raw = response.registers[0]
+    value = raw * spec.scale
+    if not math.isfinite(value):
+        raise ValueError("유효하지 않은 값")
+    bad = ((spec.low is not None and value < spec.low) or
+           (spec.high is not None and value > spec.high))
+    return raw, dict(point_id=spec.point_id,ts=ts,value=value,
+                     quality="out_of_range" if bad else "good")
+
+
+async def collect(spec, outbox, devices, bac):
+    point, interval = spec.point_id, spec.interval_s
+    sensor = None if spec.source == "bacnet" else client()
     previous = None
     sent = failures = 0
     try:
@@ -50,15 +80,7 @@ async def collect(point, interval, outbox, devices):
             tick = time.monotonic()
             ts = utc()
             try:
-                if point == TEMP:
-                    sensor = sensor or Temperature()
-                    value = await sensor.read()
-                    if not math.isfinite(value):
-                        raise ValueError("유효하지 않은 온도")
-                    row = dict(point_id=point, ts=ts, value=value, quality="good")
-                else:
-                    sensor = sensor or client()
-                    row = await asyncio.to_thread(sample, sensor, point)
+                _, row = await read(spec,sensor,bac)
             except Exception:
                 logging.exception("수집 실패 %s", point)
                 row = dict(point_id=point, ts=ts, value=None, quality="comm_error")
@@ -87,7 +109,7 @@ async def report(box, mqtt, devices):
         if not mqtt.is_connected():
             await asyncio.sleep(0.25)
             continue
-        free = shutil.disk_usage("state").free
+        free = shutil.disk_usage(STATE).free
         body = dict(gateway_id=GATEWAY, sent_at=utc(), uptime_s=int(time.monotonic()-started),
                     free_bytes=free, pending=box.count(), devices=devices,
                     low_disk=free < 2*1024**3)
@@ -116,16 +138,95 @@ async def sender(path, mqtt, replies):
             await loop.run_in_executor(worker, box.db.close)
 
 
-async def run():
-    points = settings(os.getenv("POINTS", "gateway/points.csv"))
-    devices = {p: {"quality": "starting"} for p in points}
-    path = "state/outbox.db"
-    box = Outbox(path)
-    mqtt = start(GATEWAY, ACK, lambda c, u, m: box.replies.put(m.payload))
+async def configure(updates, mqtt, box, devices, bac):
+    path = STATE/"active.json"
+    tasks = {}
+    version = 0
+
+    async def apply(snapshot):
+        nonlocal version
+        if snapshot.revision < version:
+            raise ValueError("이전 버전")
+        desired = {s.point_id:s for s in snapshot.sensors}
+        if len(desired)!=len(snapshot.sensors):
+            raise ValueError("중복 포인트")
+        pending = path.with_suffix(".tmp")
+        pending.write_text(snapshot.model_dump_json())
+        pending.replace(path)
+        for pid,(spec,task) in list(tasks.items()):
+            if desired.get(pid)!=spec or task.done():
+                task.cancel()
+                await asyncio.gather(task,return_exceptions=True)
+                del tasks[pid]
+                devices.pop(pid,None)
+        for pid,spec in desired.items():
+            if pid not in tasks:
+                tasks[pid]=(spec,asyncio.create_task(collect(spec,box,devices,bac)))
+        version = snapshot.revision
+
     try:
-        await asyncio.gather(sender(path, mqtt, box.replies), report(box, mqtt, devices),
-                             *(collect(p, t, box, devices) for p, t in points.items()))
+        if path.exists():
+            await apply(Snapshot.model_validate_json(path.read_text()))
+        else:
+            initial=settings(os.getenv("POINTS","gateway/points.csv"))
+            for spec in defaults():
+                if spec.point_id in initial:
+                    spec.interval_s=initial[spec.point_id]
+                    tasks[spec.point_id]=(spec,asyncio.create_task(collect(spec,box,devices,bac)))
+        while True:
+            payload=await updates.get()
+            feedback={"request_id":"config","ok":False}
+            try:
+                data=json.loads(payload)
+                if "request_id" in data:
+                    feedback["request_id"]=str(uuid.UUID(data["request_id"]))
+                    if not 0 < data["expires"]-time.time() <= 15:
+                        continue
+                    if set(data)=={"request_id","expires","discover"} and data["discover"] is True:
+                        feedback["devices"]=await bac.discover()
+                    elif set(data)=={"request_id","expires","probe"}:
+                        spec=Sensor.model_validate(data["probe"])
+                        meter=client()
+                        try:
+                            raw,row=await read(spec,meter,bac)
+                            feedback.update(raw=raw,reading=row)
+                        finally:
+                            meter.close()
+                    else:
+                        raise ValueError("설정 형식")
+                else:
+                    await apply(Snapshot.model_validate(data))
+                feedback["ok"]=True
+            except Exception:
+                logging.exception("수집 설정 또는 시험 읽기 실패")
+                feedback["error"]="설정 또는 장비 통신을 확인하세요"
+            feedback.update(gateway_id=GATEWAY,revision=version,sent_at=utc())
+            mqtt.publish(STATUS,json.dumps(feedback),qos=1)
     finally:
+        for spec,task in tasks.values():
+            task.cancel()
+
+
+async def run():
+    loop=asyncio.get_running_loop()
+    updates=asyncio.Queue()
+    devices={}
+    path=STATE/"outbox.db"
+    box=Outbox(path)
+    bac=Temperature()
+
+    def receive(c,u,m):
+        if m.topic==ACK:
+            box.replies.put(m.payload)
+        elif m.topic==CONFIG:
+            loop.call_soon_threadsafe(updates.put_nowait,m.payload)
+
+    mqtt=start(GATEWAY,(ACK,CONFIG),receive)
+    try:
+        await asyncio.gather(sender(path,mqtt,box.replies),report(box,mqtt,devices),
+                             configure(updates,mqtt,box,devices,bac))
+    finally:
+        bac.close()
         mqtt.disconnect()
         mqtt.loop_stop()
         box.db.close()

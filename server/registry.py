@@ -1,0 +1,276 @@
+import asyncio
+import csv
+import hmac
+import io
+import json
+import os
+import time
+import uuid
+from datetime import date, timedelta
+
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request, Security
+from fastapi.security import APIKeyHeader
+from psycopg.errors import UniqueViolation
+from psycopg.types.json import Jsonb
+from pydantic import Field, ValidationError
+
+from contracts import Sensor, Strict, BUILTINS, defaults
+from server.ingest import connect
+from server.rollups import replace_meter
+from transport import CONFIG, ENERGY, SITE, CONTACT
+
+admin_key=APIKeyHeader(name="X-Admin-Key",auto_error=False)
+
+
+def admin(key: str | None=Security(admin_key), actor: str=Header(default="",alias="X-Actor",max_length=100)):
+    secret=os.getenv("ADMIN_API_KEY")
+    if not secret or not key or not hmac.compare_digest(key.encode(),secret.encode()):
+        raise HTTPException(403,"관리자 키가 필요합니다")
+    if not actor.strip():
+        raise HTTPException(422,"작업자를 입력하세요")
+    return actor.strip()
+
+
+manage=APIRouter(prefix="/api/v1/manage",dependencies=[Depends(admin)])
+views=APIRouter()
+
+
+def get(db,pid,lock=False):
+    row=db.execute("SELECT * FROM points WHERE site_id=%s AND point_id=%s"+
+                   (" FOR UPDATE" if lock else ""),(SITE,pid)).fetchone()
+    if not row:
+        raise HTTPException(404,"포인트 없음")
+    return row
+
+
+def log(db,pid,actor,kind,detail):
+    db.execute("INSERT INTO device_history(site_id,point_id,actor,kind,detail) VALUES (%s,%s,%s,%s,%s)",
+               (SITE,pid,actor,kind,Jsonb(detail)))
+
+
+def record(db,spec,state,actor,reason,create=False):
+    db.execute("SELECT pg_advisory_xact_lock(317001)")
+    pid=spec.point_id
+    for component in spec.components:
+        if get(db,component)["spec"]["unit"]!="kW":
+            raise HTTPException(422,"전력 포인트만 합산할 수 있습니다")
+    data=Jsonb(spec.model_dump(mode="json"))
+    rev=db.execute("INSERT INTO point_configs(site_id,point_id,spec,state,actor,reason) "
+                   "VALUES (%s,%s,%s,%s,%s,%s) RETURNING revision",
+                   (SITE,pid,data,state,actor,reason)).fetchone()["revision"]
+    try:
+        query="INSERT INTO points(site_id,point_id,name,source,address,revision,spec,state) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)"
+        if not create:
+            query+=""" ON CONFLICT(site_id,point_id) DO UPDATE SET name=excluded.name,
+                      source=excluded.source,address=excluded.address,revision=excluded.revision,
+                      spec=excluded.spec,state=excluded.state"""
+        db.execute(query,(SITE,pid,spec.name,spec.source,spec.address,rev,data,state))
+    except UniqueViolation:
+        raise HTTPException(409,"포인트 ID, 이름 또는 통신 주소 중복")
+    log(db,pid,actor,reason,{"revision":rev,"state":state})
+    return {"revision":rev,"point_id":pid,"state":state}
+
+
+def seed(db):
+    for s in defaults():
+        if not db.execute("SELECT 1 FROM points WHERE site_id=%s AND point_id=%s",
+                          (SITE,s.point_id)).fetchone():
+            record(db,s,"operating","system","기존 모의 포인트",True)
+
+
+def snapshot():
+    with connect() as db:
+        rows=db.execute("SELECT revision,spec,state FROM points WHERE site_id=%s ORDER BY point_id",
+                        (SITE,)).fetchall()
+    return dict(revision=max(r["revision"] for r in rows),
+                sensors=[r["spec"] for r in rows if r["state"] in ("testing","operating","maintenance")])
+
+
+async def distribute(client):
+    import logging
+    last=0
+    due=0
+    while True:
+        try:
+            if client.is_connected():
+                body=await asyncio.to_thread(snapshot)
+                if last!=body["revision"] or time.monotonic()>=due:
+                    if client.publish(CONFIG,json.dumps(body),qos=1,retain=True).rc==0:
+                        last=body["revision"]
+                        due=time.monotonic()+60
+            else:
+                last=0
+        except Exception:
+            logging.exception("설정 배포 재시도")
+        await asyncio.sleep(1)
+
+
+@manage.post("/sensors")
+def create(spec:Sensor,actor=Depends(admin)):
+    with connect() as db:
+        return record(db,spec,"registered",actor,"등록",True)
+
+
+@manage.post("/csv")
+def bulk(content:str=Body(media_type="text/csv"),dry_run:bool=True,actor=Depends(admin)):
+    rows=csv.DictReader(io.StringIO(content.lstrip("\ufeff")),strict=True)
+    accepted=[]
+    errors=[]
+    with connect() as db:
+        db.execute("SELECT pg_advisory_xact_lock(317001)")  # Outer transaction for all row savepoints.
+        try:
+            for raw in rows:
+                try:
+                    with db.transaction():
+                        spec=Sensor.model_validate({k:v for k,v in raw.items() if v!=""})
+                        accepted.append(record(db,spec,"registered",actor,"CSV 등록",True))
+                except (ValidationError,HTTPException) as e:
+                    errors.append(dict(line=rows.line_num,reason=str(e)[:400]))
+        except csv.Error as e:
+            errors.append(dict(line=rows.line_num,reason=str(e)))
+        if not accepted and not errors:
+            errors.append(dict(line=1,reason="자료 없음"))
+        if errors or dry_run:
+            db.rollback()
+    return dict(committed=not errors and not dry_run,valid=len(accepted),errors=errors)
+
+
+@manage.put("/templates/{model}")
+def template(model:str,spec:Sensor,actor=Depends(admin)):
+    data=spec.model_dump(mode="json",include={"source","address","scale","unit","interval_s","low","high"})
+    with connect() as db:
+        db.execute("INSERT INTO templates VALUES(%s,%s,%s,%s) ON CONFLICT(site_id,model) "
+                   "DO UPDATE SET spec=excluded.spec,actor=excluded.actor",(SITE,model,Jsonb(data),actor))
+    return data
+
+
+@manage.get("/templates")
+def templates():
+    with connect() as db:
+        return db.execute("SELECT model,spec FROM templates WHERE site_id=%s",(SITE,)).fetchall()
+
+
+def ask(request,data):
+    mid=str(uuid.uuid4())
+    payload=dict(request_id=mid,expires=time.time()+10,**data)
+    if request.app.state.mqtt.publish(CONFIG,json.dumps(payload),qos=1).rc:
+        raise HTTPException(503,"게이트웨이 연결 확인 필요")
+    with connect() as db:
+        db.autocommit=True
+        for _ in range(60):
+            result=db.execute("SELECT body FROM config_feedback WHERE request_id=%s",(mid,)).fetchone()
+            if result:
+                return result["body"]
+            time.sleep(.1)
+    raise HTTPException(504,"시험 응답 시간 초과")
+
+
+@manage.post("/probe")
+def probe(spec:Sensor,request:Request):
+    return ask(request,{"probe":spec.model_dump(mode="json")})
+
+
+@manage.post("/discover")
+def discover(request:Request):
+    return ask(request,{"discover":True})
+
+
+@manage.get("/sensors")
+def listing():
+    with connect() as db:
+        rows=db.execute("SELECT * FROM points WHERE site_id=%s ORDER BY point_id",(SITE,)).fetchall()
+        ack=db.execute("SELECT body,received_at FROM config_feedback WHERE request_id='config'").fetchone()
+        for r in rows:
+            r["due"]=[k for k in ("next_calibration","next_battery","warranty_until")
+                      if r["spec"].get(k) and date.fromisoformat(r["spec"][k])<=date.today()+timedelta(days=30)]
+        revision=max(r["revision"] for r in rows)
+        result="pending"
+        if ack:
+            if not ack["body"]["ok"]:
+                result="failed"
+            elif ack["body"]["revision"]==revision:
+                result="applied"
+        return dict(points=rows,feedback=ack,revision=revision,application=result)
+
+
+@manage.get("/sensors/{pid}/history")
+def history(pid:str):
+    with connect() as db:
+        get(db,pid)
+        return {table:db.execute(f"SELECT * FROM {table} WHERE site_id=%s AND point_id=%s ORDER BY 1 DESC",
+                                  (SITE,pid)).fetchall()
+                for table in ("point_configs","device_history","corrections")}
+
+
+class Change(Strict):
+    revision:int
+    reason:str=Field(min_length=1)
+    state:str|None=None
+    spec:Sensor|None=None
+    restore:int|None=None
+    field_value:float|None=None
+    screen_value:float|None=None
+    verified:bool=False
+    confirm_safety:bool=False
+
+
+@manage.put("/sensors/{pid}")
+def change(pid:str,change:Change,actor=Depends(admin)):
+    with connect() as db:
+        current=get(db,pid,True)
+        if change.revision!=current["revision"]:
+            raise HTTPException(409,"최신 설정을 다시 조회하세요")
+        prev=current["state"]
+        state=change.state or prev
+        paths={"registered":["testing","disabled"],"testing":["operating","disabled"],
+               "operating":["maintenance","disabled","testing"],
+               "maintenance":["testing","operating","disabled"],"disabled":["testing"]}
+        if state!=prev and state not in paths[prev]:
+            raise HTTPException(422,"허용되지 않은 상태 전환")
+        if pid==CONTACT and state!=prev and state!="operating" and not change.confirm_safety:
+            raise HTTPException(422,"안전 신호 중지 재확인 필요")
+        spec=change.spec or Sensor.model_validate(current["spec"])
+        if change.restore is not None:
+            old=db.execute("SELECT spec FROM point_configs WHERE site_id=%s AND point_id=%s AND revision=%s",
+                           (SITE,pid,change.restore)).fetchone()
+            if not old:
+                raise HTTPException(404,"설정 버전 없음")
+            spec=Sensor.model_validate(old["spec"])
+        if spec.point_id!=pid or spec.unit!=current["spec"]["unit"] or spec.serial!=current["spec"]["serial"]:
+            raise HTTPException(422,"포인트 ID와 단위는 유지하고 기기 번호는 교체 API를 사용하세요")
+        mapping=("source","address","scale")
+        if any(getattr(spec,k)!=current["spec"][k] for k in mapping) and state not in ("registered","testing"):
+            raise HTTPException(422,"통신 설정 변경 시 시험 상태가 필요합니다")
+        if state=="operating" and prev!=state:
+            if not change.verified or change.field_value is None or change.screen_value is None:
+                raise HTTPException(422,"현장값과 화면값 대조 확인 필요")
+            log(db,pid,actor,"시운전 확인",change.model_dump(mode="json",exclude={"spec"}))
+        return record(db,spec,state,actor,change.reason)
+
+
+class Replacement(Strict):
+    revision:int
+    old_serial:str
+    new_serial:str=Field(min_length=1)
+    last_value:float|None=None
+    first_value:float|None=None
+    confirm_safety:bool=False
+
+
+@manage.post("/sensors/{pid}/replace")
+def replace(pid:str,item:Replacement,actor=Depends(admin)):
+    with connect() as db:
+        cur=get(db,pid,True)
+        s=Sensor.model_validate(cur["spec"])
+        if cur["revision"]!=item.revision or s.serial!=item.old_serial or item.new_serial==s.serial:
+            raise HTTPException(409,"기기 번호 또는 버전 불일치")
+        if pid==CONTACT and not item.confirm_safety:
+            raise HTTPException(422,"안전 신호 중지 재확인 필요")
+        ts=db.execute("SELECT clock_timestamp() t").fetchone()["t"]
+        if pid==ENERGY:
+            if item.last_value is None or item.first_value is None:
+                raise HTTPException(422,"교체 전후 누적값 필요")
+            replace_meter(db,ts,item.old_serial,item.new_serial,item.last_value,item.first_value)
+        s.serial=item.new_serial
+        log(db,pid,actor,"기기 교체",dict(**item.model_dump(),ts=ts.isoformat()))
+        return record(db,s,"testing",actor,"교체 후 시험")

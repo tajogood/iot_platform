@@ -16,6 +16,9 @@ async def run():
     app.add_object(AnalogValueObject(objectIdentifier=("analog-value", 1),
                                      objectName="exhibition-temperature",
                                      presentValue=23.5, units="degreesCelsius"))
+    app.add_object(AnalogValueObject(objectIdentifier=("analog-value", 2),
+                                     objectName="room-temperature",
+                                     presentValue=24.5, units="degreesCelsius"))
     try:
         await asyncio.Event().wait()
     finally:

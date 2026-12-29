@@ -1,0 +1,4 @@
+point_id,name,source,address,unit,scale,interval_s,low,high,max_change,stuck_s,model,serial,location
+mediaart.room2.env.temp_c,제2전시실 온도,modbus,10,degC,0.1,60,5,35,5,1800,Demo-TH,T-01,제2전시실 입구
+mediaart.room2.env.rh,제2전시실 습도,modbus,11,%,1,60,0,100,25,1800,Demo-TH,RH-01,제2전시실 입구
+mediaart.room2.env.co2,제2전시실 이산화탄소,modbus,12,ppm,1,60,0,5000,500,1800,Demo-CO2,C-01,제2전시실 중앙

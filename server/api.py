@@ -2,6 +2,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI, Depends
 import asyncio
+from server.registry import manage, views, seed, distribute
+from server.quality import monitor
 from server.history import router, require_key
 from server.rollups import worker
 from fastapi.staticfiles import StaticFiles
@@ -13,14 +15,20 @@ from server.ingest import Receiver, connect
 async def lifespan(app):
     with connect() as db:
         db.execute(Path("db/init.sql").read_text())
+        seed(db)
     receiver = Receiver()
     client = start("server", (DATA, STATUS), receiver)
+    app.state.mqtt = client
+    quality = asyncio.create_task(monitor())
+    dispatch = asyncio.create_task(distribute(client))
     task = asyncio.create_task(worker())
     try:
         yield
     finally:
+        quality.cancel()
+        dispatch.cancel()
         task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
+        await asyncio.gather(quality,dispatch,task, return_exceptions=True)
         client.disconnect()
         client.loop_stop()
         if receiver.db:
@@ -33,12 +41,12 @@ app = FastAPI(title="미디어아트관 모의 전력계", lifespan=lifespan)
 @router.get("/current")
 def current():
     with connect() as db:
-        rows = db.execute("SELECT ts AT TIME ZONE 'UTC' AS utc, value, quality FROM readings "
+        rows = db.execute("SELECT ts AT TIME ZONE 'UTC' AS utc, value, quality,corrected FROM effective_readings "
                           "WHERE site_id=%s AND point_id=%s ORDER BY ts DESC LIMIT 60",
                           (SITE, POINT)).fetchall()
     return {"site_id": SITE, "point_id": POINT, "unit": "kW", "simulated": True,
             "readings": [dict(ts=r["utc"].isoformat()+"Z", value=r["value"],
-                              quality=r["quality"]) for r in reversed(rows)]}
+                              quality=r["quality"],corrected=r["corrected"]) for r in reversed(rows)]}
 
 
 @router.get("/gateways/gw-01")
@@ -55,11 +63,17 @@ def status():
 def points():
     from transport import TEMP, CONTACT, ENERGY
     with connect() as db:
-        return [db.execute("SELECT point_id, ts, value, quality FROM readings WHERE "
-                           "site_id=%s AND point_id=%s ORDER BY ts DESC LIMIT 1",
-                           (SITE, point)).fetchone() for point in (POINT, TEMP, CONTACT, ENERGY)]
+        rows=db.execute("""
+            SELECT p.point_id,r.ts,r.value,r.quality,r.corrected,p.state FROM points p
+            LEFT JOIN LATERAL (SELECT ts,value,quality,corrected FROM effective_readings
+               WHERE site_id=p.site_id AND point_id=p.point_id ORDER BY ts DESC LIMIT 1) r ON true
+            WHERE p.site_id=%s ORDER BY array_position(%s::text[],p.point_id),p.point_id""",
+            (SITE,[POINT,TEMP,CONTACT,ENERGY])).fetchall()
+        return [r if r["ts"] else None for r in rows]
 
 
+app.include_router(manage)
+app.include_router(views, prefix="/api/v1", dependencies=[Depends(require_key)])
 app.include_router(router, prefix="/api/v1", dependencies=[Depends(require_key)])
 # Local console is only exposed via the loopback-bound demo service.
 app.include_router(router, prefix="/local", include_in_schema=False)

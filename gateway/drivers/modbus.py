@@ -8,6 +8,9 @@ from transport import POINT, CONTACT, ENERGY
 
 
 def read_only(sending, data):
+    if (sending and len(data)==12 and data[7]==4 and data[10:]==bytes([0,1])
+            and 10 <= int.from_bytes(data[8:10],"big") <= 1009):
+        return data
     if sending and (len(data) != 12 or (data[7], data[8:]) not in {(2, b"\0\0\0\1"), (4, b"\0\0\0\1"), (4, b"\0\1\0\2")}):
         raise ValueError("모의 장비 읽기 범위를 벗어난 요청")
     return data

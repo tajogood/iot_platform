@@ -48,6 +48,7 @@ services:
     environment:
       DATABASE_URL: postgresql://postgres:${DB_PASSWORD}@db/postgres
       READ_API_KEYS: ${READ_API_KEYS:-}
+      ADMIN_API_KEY: ${ADMIN_API_KEY:-}
     volumes:
       - ./certs/server:/app/certs:ro
     ports: ["127.0.0.1:8000:8000"]

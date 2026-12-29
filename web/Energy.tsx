@@ -9,7 +9,7 @@ const periods = [
   {name:'시간별', step:3600, count:168, description:'최근 7일', interval:'1h'},
   {name:'일별', step:86400, count:365, description:'최근 365일', interval:'1d'}
 ]
-type Bin = {ts:string, value:number|null, coverage:number}
+type Bin = {corrected:boolean,ts:string, value:number|null, coverage:number}
 type Result = {interval:string, readings:Bin[], missing_ratio:number}
 const fmt = (ts:string) => new Date(Date.parse(ts)+9*3600000).toISOString().slice(0,16).replace('T',' ')
 
@@ -23,7 +23,7 @@ function Bars({data}:{data:Result}){
       animation:false, grid:{left:44,right:18,top:15,bottom:32},
       tooltip:{trigger:'axis',confine:true,formatter:(items:{dataIndex:number}[])=>{
         const row=data.readings[items[0].dataIndex]
-        return fmt(row.ts)+'<br/>'+(row.value===null?'자료 없음':Number(row.value).toFixed(3)+' kWh')
+        return fmt(row.ts)+(row.corrected?' · 보정':'')+'<br/>'+(row.value===null?'자료 없음':Number(row.value).toFixed(3)+' kWh')
       }},
       xAxis:{type:'category',data:data.readings.map(r=>fmt(r.ts)),
         axisLabel:{hideOverlap:true,formatter:(s:string)=>data.interval==='15m'?s.slice(11):s.slice(5,10)},
@@ -86,6 +86,6 @@ export function Energy(){
     {notice&&<p role="alert" className="alarm">{notice}</p>}
     {failed?<p>사용량을 불러오지 못했습니다.</p>:!rows.length?<p>사용량 조회 중</p>:
       <>{complete.length&&data?<Bars data={data}/>:<p>자료 없음 · 연속된 측정값이 있는 전체 구간부터 표시합니다.</p>}
-      <small>사용량 확인 {complete.length} / {rows.length}구간 · 측정값 누락 {((data?.missing_ratio??0)*100).toFixed(1)}%</small></>}
+      <small>{rows.some(r=>r.corrected)?'보정 포함 · ':''}사용량 확인 {complete.length} / {rows.length}구간 · 측정값 누락 {((data?.missing_ratio??0)*100).toFixed(1)}%</small></>}
   </section>
 }

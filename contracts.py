@@ -1,0 +1,79 @@
+"""The only sensor settings accepted by the demo gateway. No host or command fields."""
+from datetime import date
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from transport import POINT, CONTACT, ENERGY, TEMP
+
+BUILTINS = {
+    POINT: ("냉난방 순시 전력", "modbus", 0, "kW", 1, 0.01),
+    CONTACT: ("누수 접점", "contact", 0, "bool", 1, 1),
+    ENERGY: ("냉난방 누적 전력량", "counter", 1, "kWh", 60, 0.001),
+    TEMP: ("전시실 온도", "bacnet", 1, "degC", 2, 1),
+}
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, str_strip_whitespace=True)
+
+
+class Sensor(Strict):
+    point_id: str = Field(pattern=r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){3}$", max_length=150)
+    name: str = Field(min_length=1, max_length=80)
+    source: Literal["modbus","bacnet","contact","counter"]
+    address: int = Field(ge=0,le=1009)
+    unit: Literal["degC","kW","kWh","bool","ppm","%","ug/m3","m3","count"]
+    interval_s: int = Field(default=60, ge=1, le=3600)
+    scale: float = Field(default=1, gt=0, le=1000000)
+    low: float | None = None
+    high: float | None = None
+    max_change: float | None = Field(default=None,gt=0)
+    stuck_s: int | None = Field(default=None,ge=1)
+    deviation: float = Field(default=0.3,gt=0)
+    components: list[str] = Field(default_factory=list,max_length=100)
+    tolerance: float = Field(default=0.1,ge=0)
+    model: str = Field(default="",max_length=100)
+    serial: str = Field(default="",max_length=100)
+    location: str = Field(default="",max_length=200)
+    photo_ref: str = Field(default="",max_length=300)
+    installed: date | None = None
+    warranty_until: date | None = None
+    battery_changed: date | None = None
+    calibrated: date | None = None
+    next_calibration: date | None = None
+    next_battery: date | None = None
+
+    @model_validator(mode="after")
+    def validate_spec(self):
+        if self.low is not None and self.high is not None and self.low>=self.high:
+            raise ValueError("정상 범위 오류")
+        if self.point_id in BUILTINS:
+            _, source, addr, unit, seconds, scale = BUILTINS[self.point_id]
+            if (self.source,self.address,self.unit,self.interval_s,self.scale)!=(source,addr,unit,seconds,scale):
+                raise ValueError("기본 모의 장치의 통신 설정은 고정입니다")
+        elif self.source == "modbus":
+            units = {0:"degC",1:"%",2:"ppm",3:"kW",4:"ug/m3",5:"count"}
+            if not 10<=self.address<=1009 or self.unit != units[(self.address-10)%6]:
+                raise ValueError("모의 레지스터 주소 또는 단위 오류")
+        elif not (self.source=="bacnet" and self.address==2 and self.unit=="degC"):
+            raise ValueError("지원하지 않는 모의 주소 또는 단위")
+        if self.components and (self.point_id in self.components or
+                len(set(self.components))!=len(self.components) or self.unit!="kW"):
+            raise ValueError("전력 합계 구성 오류")
+        return self
+
+    @property
+    def period(self):
+        return 60 if self.source=="contact" else self.interval_s
+
+
+def defaults():
+    for pid,(name,source,addr,unit,seconds,scale) in BUILTINS.items():
+        yield Sensor(point_id=pid,name=name,source=source,address=addr,unit=unit,
+                     interval_s=seconds,scale=scale,serial=f"demo-{source}")
+
+
+class Snapshot(Strict):
+    revision: int = Field(ge=1)
+    sensors: list[Sensor] = Field(max_length=1010)

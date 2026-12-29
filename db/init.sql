@@ -68,3 +68,71 @@ BEGIN
         );
     END IF;
 END $$;
+
+-- Stage 3-1. Immutable revisions, history, observed anomalies and separate corrections.
+CREATE TABLE IF NOT EXISTS points (
+    site_id text NOT NULL, point_id text NOT NULL, name text NOT NULL,
+    source text NOT NULL, address integer NOT NULL, revision bigint NOT NULL,
+    spec jsonb NOT NULL, state text NOT NULL CHECK(state IN
+        ('registered','testing','operating','maintenance','disabled')),
+    PRIMARY KEY(site_id,point_id), UNIQUE(site_id,name)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS points_address ON points(site_id,source,address)
+    WHERE state!='disabled';
+CREATE TABLE IF NOT EXISTS point_configs (
+    revision bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, site_id text NOT NULL,
+    point_id text NOT NULL, spec jsonb NOT NULL, state text NOT NULL,
+    effective_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    actor text NOT NULL, reason text NOT NULL
+);
+CREATE INDEX IF NOT EXISTS config_time ON point_configs(site_id,point_id,effective_at DESC);
+CREATE TABLE IF NOT EXISTS device_history (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, site_id text NOT NULL,
+    point_id text NOT NULL, kind text NOT NULL, detail jsonb NOT NULL,
+    actor text NOT NULL, happened_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE TABLE IF NOT EXISTS templates (
+    site_id text, model text, spec jsonb NOT NULL, actor text NOT NULL,
+    PRIMARY KEY(site_id,model)
+);
+CREATE TABLE IF NOT EXISTS corrections (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, site_id text NOT NULL,
+    point_id text NOT NULL, ts timestamptz NOT NULL, value double precision NOT NULL,
+    reason text NOT NULL, actor text NOT NULL, created_at timestamptz DEFAULT clock_timestamp()
+);
+CREATE INDEX IF NOT EXISTS corrections_lookup ON corrections(site_id,point_id,ts,id DESC);
+CREATE OR REPLACE VIEW effective_readings AS
+SELECT r.site_id,r.point_id,r.ts,r.value AS raw_value,r.quality AS raw_quality,
+       coalesce(c.value,r.value) AS value, CASE WHEN c.id IS NULL THEN r.quality ELSE 'good' END AS quality,
+       c.id IS NOT NULL AS corrected, r.received_at
+FROM readings r LEFT JOIN (
+    SELECT DISTINCT ON (site_id,point_id,ts) site_id,point_id,ts,value,id
+    FROM corrections ORDER BY site_id,point_id,ts,id DESC
+) c USING(site_id,point_id,ts);
+CREATE TABLE IF NOT EXISTS data_issues (
+    site_id text NOT NULL, point_id text NOT NULL, kind text NOT NULL,
+    start_at timestamptz NOT NULL, end_at timestamptz NOT NULL, detail jsonb NOT NULL,
+    PRIMARY KEY(site_id,point_id,kind,start_at)
+);
+CREATE TABLE IF NOT EXISTS reception_stats (
+    site_id text NOT NULL, point_id text NOT NULL, bucket timestamptz NOT NULL,
+    expected int NOT NULL, timely int NOT NULL, final_count int NOT NULL, excluded_s double precision NOT NULL,
+    PRIMARY KEY(site_id,point_id,bucket)
+);
+CREATE TABLE IF NOT EXISTS quality_limits (
+    site_id text PRIMARY KEY, normal double precision NOT NULL, warning double precision NOT NULL
+);
+INSERT INTO quality_limits VALUES ('demo',0.99,0.95) ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS quality_jobs (
+    site_id text, point_id text, bucket timestamptz, PRIMARY KEY(site_id,point_id,bucket)
+);
+CREATE TABLE IF NOT EXISTS config_feedback (
+    request_id text PRIMARY KEY, body jsonb NOT NULL, received_at timestamptz DEFAULT clock_timestamp()
+);
+ALTER TABLE readings_15m ADD COLUMN IF NOT EXISTS corrected boolean NOT NULL DEFAULT false;
+ALTER TABLE readings_1h ADD COLUMN IF NOT EXISTS corrected boolean NOT NULL DEFAULT false;
+ALTER TABLE readings_1d ADD COLUMN IF NOT EXISTS corrected boolean NOT NULL DEFAULT false;
+CREATE INDEX IF NOT EXISTS data_issues_range ON data_issues(site_id,start_at);
+CREATE INDEX IF NOT EXISTS status_time ON gateway_status(site_id,gateway_id,received_at);
+CREATE INDEX IF NOT EXISTS reception_time ON reception_stats(site_id,bucket);
+CREATE TABLE IF NOT EXISTS quality_checkpoint(site_id text PRIMARY KEY, bucket timestamptz NOT NULL);

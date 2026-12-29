@@ -42,18 +42,22 @@ def replace_meter(db, ts, old_serial, new_serial, last_value, first_value):
 # A delta is attributed to the END of its interval. Never bridge a missing slot.
 QUARTERS = """
 WITH source AS (
-    SELECT point_id,ts,value,quality,
+    SELECT point_id,ts,value,quality,corrected,
         date_bin('15 minutes',ts,timestamptz '2000-01-01 00:00:00+09') AS bucket,
-        CASE point_id WHEN %(power)s THEN 1 WHEN %(temp)s THEN 2 ELSE 60 END AS period
-    FROM readings WHERE site_id=%(site)s AND ts >= %(start)s AND ts < %(stop)s
+        CASE point_id WHEN %(power)s THEN 1 WHEN %(temp)s THEN 2
+          WHEN %(energy)s THEN 60 ELSE coalesce((SELECT (c.spec->>'interval_s')::int
+             FROM point_configs c WHERE c.site_id=e.site_id AND c.point_id=e.point_id
+             AND c.effective_at<=e.ts AND c.spec->>'source'!='contact'
+             ORDER BY effective_at DESC,revision DESC LIMIT 1),60) END AS period
+    FROM effective_readings e WHERE site_id=%(site)s AND ts >= %(start)s AND ts < %(stop)s
 ), counters AS (
-    SELECT ts,value,quality,lag(ts) OVER w AS prev_ts,lag(value) OVER w AS prev,
+    SELECT ts,value,quality,corrected OR coalesce(lag(corrected) OVER w,false) AS marked,lag(ts) OVER w AS prev_ts,lag(value) OVER w AS prev,
            lag(quality) OVER w AS prev_quality
-    FROM readings WHERE site_id=%(site)s AND point_id=%(energy)s
+    FROM effective_readings e WHERE site_id=%(site)s AND point_id=%(energy)s
         AND ts >= %(start)s - interval '2 minutes' AND ts < %(stop)s
     WINDOW w AS (ORDER BY ts)
 ), changes AS (
-    SELECT ts,prev, value,
+    SELECT ts,prev, value,marked,
       CASE WHEN quality!='good' THEN 'bad_quality'
            WHEN prev_ts IS NULL OR prev_quality!='good' THEN 'no_baseline'
            WHEN EXISTS (SELECT 1 FROM meter_replacements m WHERE m.site_id=%(site)s
@@ -77,7 +81,7 @@ SELECT %(site)s,s.point_id,s.bucket,
     min(s.value) FILTER(WHERE s.quality='good'),
     max(s.value) FILTER(WHERE s.quality='good'),
     sum(c.value::numeric-c.prev::numeric) FILTER(WHERE c.reason IS NULL),
-    count(c.ts) FILTER(WHERE c.reason IS NULL)
+    count(c.ts) FILTER(WHERE c.reason IS NULL), bool_or(s.corrected OR coalesce(c.marked,false))
 FROM source s LEFT JOIN changes c ON s.point_id=%(energy)s AND s.ts=c.ts
 GROUP BY s.point_id,s.bucket
 """
@@ -101,7 +105,7 @@ def refresh(db, start, stop):
             SELECT site_id,point_id,date_bin(interval '{seconds} seconds',bucket,
                 timestamptz '2000-01-01 00:00:00+09') AS bin,
                 sum(n),sum(slots),sum(total),min(minimum),max(maximum),
-                sum(usage_sum),sum(valid_deltas)
+                sum(usage_sum),sum(valid_deltas),bool_or(corrected)
             FROM {src} WHERE site_id=%s AND bucket>=%s AND bucket<%s
             GROUP BY site_id,point_id,bin""", (SITE, lo, hi))
 

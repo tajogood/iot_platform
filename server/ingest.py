@@ -5,6 +5,7 @@ import os
 import re
 from typing import Literal
 from uuid import UUID
+from datetime import datetime, timezone, timedelta
 
 import psycopg
 from psycopg.rows import dict_row
@@ -34,6 +35,11 @@ def connect():
     return psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=3, row_factory=dict_row)
 
 
+def flag(db,r,kind):
+    db.execute("""INSERT INTO data_issues VALUES (%s,%s,%s,%s,%s,'{}')
+                  ON CONFLICT DO NOTHING""",(SITE,r.point_id,kind,r.ts,r.ts))
+
+
 def save(db, payload):
     msg = Message.model_validate_json(payload)
     key = SITE, GATEWAY, msg.message_id
@@ -47,16 +53,41 @@ def save(db, payload):
         if old["digest"] != digest:
             raise ValueError("메시지 ID 충돌")
         return msg.message_id
-    with db.cursor().copy("COPY readings(site_id,point_id,ts,message_id,value,quality) FROM STDIN") as cp:
-        for r in msg.readings:
-            if r.point_id not in (POINT, TEMP, CONTACT, ENERGY) and not (
-                os.getenv("REPLAY_TEST") == "1" and
-                re.fullmatch(r"demo\.load\.m[0-9]{3}\.kw", r.point_id)
-            ):
+    # Keep the isolated bulk replay path. Normal packets use conflict-safe inserts.
+    replay = os.getenv("REPLAY_TEST") == "1" and all(
+        re.fullmatch(r"demo\.load\.m[0-9]{3}\.kw",r.point_id) for r in msg.readings)
+    if replay:
+        with db.cursor().copy("COPY readings(site_id,point_id,ts,message_id,value,quality) FROM STDIN") as cp:
+            for r in msg.readings:
+                cp.write_row((SITE,r.point_id,r.ts,msg.message_id,r.value,r.quality))
+    else:
+        from server.rollups import floor
+        from contracts import BUILTINS
+        ids={r.point_id for r in msg.readings}
+        unknown=ids-set(BUILTINS)
+        if unknown:
+            known=db.execute("SELECT point_id FROM points WHERE site_id=%s AND point_id=ANY(%s)",
+                             (SITE,list(unknown))).fetchall()
+            if unknown-{r["point_id"] for r in known}:
                 raise ValueError("등록되지 않은 포인트")
-            if (r.value is None) != (r.quality == "comm_error"):
+        for r in msg.readings:
+            if (r.value is None)!=(r.quality=="comm_error"):
                 raise ValueError("품질과 값 불일치")
-            cp.write_row((SITE, r.point_id, r.ts, msg.message_id, r.value, r.quality))
+            saved=db.execute("""
+                INSERT INTO readings(site_id,point_id,ts,message_id,value,quality)
+                VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING ts""",
+                (SITE,r.point_id,r.ts,msg.message_id,r.value,r.quality)).fetchone()
+            if r.ts>datetime.now(timezone.utc)+timedelta(seconds=5):
+                flag(db,r,"clock")
+            if not saved:
+                flag(db,r,"duplicate")
+            elif db.execute("SELECT 1 FROM readings WHERE site_id=%s AND point_id=%s AND ts>%s LIMIT 1",
+                            (SITE,r.point_id,r.ts)).fetchone():
+                flag(db,r,"out_of_order")
+        jobs={(r.point_id,floor(r.ts,3600)) for r in msg.readings}
+        with db.cursor() as cur:
+            cur.executemany("INSERT INTO quality_jobs VALUES (%s,%s,%s) ON CONFLICT DO NOTHING",
+                            [(SITE,p,t) for p,t in sorted(jobs)])
     from server.rollups import enqueue
     enqueue(db, msg.readings)
     return msg.message_id
@@ -75,6 +106,12 @@ class Receiver:
                     status = json.loads(packet.payload)
                     if status["gateway_id"] != GATEWAY:
                         raise ValueError("장치 불일치")
+                    if "request_id" in status:
+                        self.db.execute("""INSERT INTO config_feedback(request_id,body)
+                            VALUES (%s,%s::jsonb) ON CONFLICT(request_id) DO UPDATE SET
+                            body=excluded.body,received_at=clock_timestamp()""",
+                            (status["request_id"],packet.payload.decode()))
+                        return
                     self.db.execute("INSERT INTO gateway_status(site_id,gateway_id,body) "
                                     "VALUES (%s,%s,%s::jsonb)", (SITE, GATEWAY, packet.payload.decode()))
                     return

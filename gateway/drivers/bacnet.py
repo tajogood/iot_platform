@@ -14,14 +14,21 @@ class Temperature:
             ["--name", "demo-reader", "--instance", "602", "--address", f"{ip}:47811"])
         self.app = Application.from_args(args)
 
-    async def read(self):
+    async def read(self, number=1):
         ip = await asyncio.to_thread(socket.gethostbyname, os.getenv("BACNET_HOST", "127.0.0.1"))
         try:
             value = await asyncio.wait_for(self.app.read_property(
-                f"{ip}:47810", "analog-value,1", "present-value"), 1.5)
+                f"{ip}:47810", f"analog-value,{number}", "present-value"), 1.5)
         except ErrorRejectAbortNack as exc:
             raise OSError("BACnet read failed") from exc
         return float(value)
 
     def close(self):
         self.app.close()
+
+    async def discover(self):
+        from bacpypes3.pdu import Address
+        ip = await asyncio.to_thread(socket.gethostbyname, os.getenv("BACNET_HOST", "127.0.0.1"))
+        devices = await self.app.who_is(601, 601, address=Address(f"{ip}:47810"),timeout=2)
+        return [{"device":str(d.iAmDeviceIdentifier), "address":2,
+                 "unit":"degC","source":"bacnet"} for d in devices]
