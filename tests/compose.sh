@@ -47,12 +47,17 @@ restore)
   done
   test -e backups/.last-success
   sql "UPDATE rules SET trip=789 WHERE code='co2'"
+  sample="SELECT point_id,ts,value,quality FROM readings WHERE quality='good' ORDER BY ts,point_id LIMIT 1"
+  original=$(sql "$sample")
+  test -n "$original"
   sleep 2
   docker compose run --rm --no-deps backup once
   file=$(ls -1 backups/iot-*.dump | sort | tail -1)
   docker compose run --rm --no-deps --entrypoint sh backup /ops/restore.sh "${file##*/}" trial_restore
   [ "$(sql "SELECT trip FROM rules WHERE code='co2'" trial_restore)" = 789 ]
   [ "$(sql 'SELECT count(distinct point_id) FROM readings' trial_restore)" = 4 ]
+  [ "$(sql "$sample" trial_restore)" = "$original" ]
+  [ "$(sql "$sample")" = "$original" ]
   [ "$(sql "SELECT trip FROM rules WHERE code='co2'")" = 789 ]
   ;;
 replace)
