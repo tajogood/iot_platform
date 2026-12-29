@@ -1,0 +1,4 @@
+﻿point_id,한글명,공간,설비,제조사,모델,통신방식,IP 또는 포트,장치번호,주소,자료형,바이트순서,배율,단위,정상최소,정상최대,수집주기초,비고
+mediaart.room2.env.temp_c,제2전시실 온도,제2전시실,환경,모의,TH,Modbus TCP,SIMULATOR,1,10,uint16,AB,0.1,degC,5,35,60,입력 레지스터 0 기준
+mediaart.room2.env.rh,제2전시실 습도,제2전시실,환경,모의,TH,Modbus TCP,SIMULATOR,1,11,uint16,AB,1,%,0,100,60,입력 레지스터 0 기준
+mediaart.room3.env.temp_c,제3전시실 온도,제3전시실,환경,모의,BAC,BACnet/IP,SIMULATOR,601,analog-value:2,real,해당없음,1,degC,5,35,60,present-value

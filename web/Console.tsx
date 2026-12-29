@@ -79,14 +79,15 @@ export function Console({ tab }: { tab: number }) {
           if (!r.ok) throw Error()
           return r.json()
         }
-        const [p, s, c] = await Promise.all([
+        const [p, s, c, health] = await Promise.all([
           load('points'),
           load('overview'),
           tab === 1 ? load('comparison?month=' + month + '-01') : [],
+          tab === 9 ? load('platform') : null,
         ])
         if (live) {
           set(p.filter(Boolean))
-          show(s)
+          show({...s,health})
           compare(c.power || [])
           monthly(c.usage || [])
           fail('')
@@ -217,7 +218,9 @@ export function Console({ tab }: { tab: number }) {
       )}
       {tab === 9 && (
         <>
-          <div className="panel">서버 · {summary.now ? '연결됨 ' + when(summary.now) : '응답 대기'}</div>
+          <div className="panel">서버 · {summary.now ? '연결됨 ' + when(summary.now) : '응답 대기'}
+          {summary.health?.ok && <p>플랫폼 감시 정상</p>}
+          {summary.health?.messages.map((message:string)=><p key={message} className="alarm">{message}</p>)}</div>
           <Devices />
           <Manage tab={tab} />
         </>

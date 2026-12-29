@@ -1,6 +1,6 @@
 {
   "private": true,
   "scripts": {"build": "tsc --noEmit --skipLibCheck --jsx react-jsx --moduleResolution bundler --module esnext --target es2022 --strict main.tsx && vite build"},
-  "dependencies": {"react":"19.2.4","react-dom":"19.2.4","echarts":"6.0.0"},
-  "devDependencies": {"typescript":"5.9.3","@types/react":"19.2.2","@types/react-dom":"19.2.2","vite":"7.3.2"}
+  "dependencies": {"react":"19.2.4","react-dom":"19.2.4","echarts":"6.1.0"},
+  "devDependencies": {"typescript":"5.9.3","@types/react":"19.2.2","@types/react-dom":"19.2.2","vite":"7.3.8"}
 }
