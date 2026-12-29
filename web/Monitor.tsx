@@ -35,7 +35,7 @@ function Trend({rows,unit}:{rows:Reading[],unit:string}){
     observer.observe(ref.current!)
     return ()=>{observer.disconnect();chart.dispose()}
   },[rows,unit])
-  return <div ref={ref} style={{height:210}} aria-label="최근 측정 추이"/>
+  return <div ref={ref} style={{height:210,width:'100%',overflow:'hidden'}} aria-label="최근 측정 추이"/>
 }
 
 export function Monitor(){

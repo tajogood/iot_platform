@@ -200,9 +200,15 @@ def check():
         assert any(r['sender']=='gw-03' and r['code']==403 for r in snapshot['errors'])
         assert page.evaluate("async () => (await fetch('/api/v1/manage/sensors/monitor')).status")==403
         shot('06-monitor')
-        page.set_viewport_size({'width':390,'height':850})
-        expect(page.get_by_label('최근 측정 추이')).to_be_visible()
-        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        for width in (390,320,1024,1440):
+            page.set_viewport_size({'width':width,'height':850})
+            chart=page.get_by_label('최근 측정 추이')
+            expect(chart).to_be_visible()
+            page.wait_for_function('''() => {
+                const canvas=document.querySelector('.monitor canvas')
+                return canvas && Math.abs(canvas.clientWidth-canvas.closest('[aria-label]').clientWidth)<2
+            }''')
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
         browser.close()
 
 

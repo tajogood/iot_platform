@@ -10,3 +10,10 @@
 .monitor .fields label:first-child{flex-grow:3}
 .monitor .scroll{max-height:350px}
 .monitor .panel{min-width:0}
+.monitor .scroll{width:100%;overscroll-behavior-x:contain}
+.monitor .top b{min-width:0;max-width:100%}
+@media(max-width:600px){
+  .monitor .fields label{flex-basis:100%;margin:4px 0}
+  .monitor .alert-tools small{flex-basis:100%}
+  .monitor .alert-tools button{padding:9px 10px}
+}
