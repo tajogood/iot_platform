@@ -26,6 +26,7 @@ services:
     <<: *app
     environment:
       BIND: 0.0.0.0
+      DEMO_FIRE_STATE: ${DEMO_FIRE_STATE:-normal}
     command: python -m simulator.meter
   temperature:
     <<: *app
@@ -48,6 +49,15 @@ services:
     environment:
       DATABASE_URL: postgresql://postgres:${DB_PASSWORD}@db/postgres
       READ_API_KEYS: ${READ_API_KEYS:-}
+      ENABLE_DEMO_EMAIL: ${ENABLE_DEMO_EMAIL:-}
+      ALERT_FROM: ${ALERT_FROM:-}
+      ALERT_TO: ${ALERT_TO:-}
+      ALERT_OFF_HOURS_TO: ${ALERT_OFF_HOURS_TO:-}
+      ALERT_ESCALATE_TO: ${ALERT_ESCALATE_TO:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_PORT: ${SMTP_PORT:-465}
       ADMIN_API_KEY: ${ADMIN_API_KEY:-}
     volumes:
       - ./certs/server:/app/certs:ro

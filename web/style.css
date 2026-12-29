@@ -32,3 +32,16 @@ footer{text-align:center}
 .periods button[aria-pressed=true]{color:#fff;background:#006957}
 .history p{line-height:1.6;padding:18px 0}
 .history .top{flex-wrap:wrap}
+.alerts .top,.alert-row,.alert-tools,.fields{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.alert-tools{margin:12px 0}
+.alert-row{justify-content:space-between;border-top:1px solid #dde6e4;padding:14px 0}
+.alert-row b{display:block;margin:6px 0;overflow-wrap:anywhere}
+.alert-row div{min-width:0;overflow-wrap:anywhere;flex:1 1 190px}
+.alerts button{font:inherit;font-size:14px;font-weight:600;padding:10px 14px;border:0;border-radius:9px;background:#eff6f4;color:#075e53;cursor:pointer}
+.alerts button:hover{background:#dceee9}
+.alerts button:disabled{opacity:.5;cursor:default}
+.alerts form{background:#f5f9f8;padding:18px;border-radius:14px;margin-top:16px}
+.alerts label{display:block;font-size:14px;color:#46625e;margin:12px 0}
+.fields label{flex:1 1 126px;min-width:0}
+.alerts input,.alerts select{display:block;background:white;border:1px solid #c8dad5;border-radius:8px;padding:10px;width:100%;min-width:0;margin-top:6px;font:inherit;color:#133d35}
+.alerts button[value]{background:#006957;color:white}

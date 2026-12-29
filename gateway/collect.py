@@ -50,6 +50,11 @@ async def read(spec, meter, bac):
     ts = utc()
     if spec.source == "bacnet":
         raw = await bac.read(spec.address)
+    elif spec.source=="contact":
+        result=await asyncio.to_thread(meter.read_discrete_inputs,spec.address,count=1,device_id=1)
+        if result.isError() or not result.bits:
+            raise OSError("접점 통신 실패")
+        raw=int(result.bits[0])
     elif spec.point_id in DEMO:
         row = await asyncio.to_thread(sample, meter, spec.point_id)
         if row["value"] is None:
@@ -87,7 +92,7 @@ async def collect(spec, outbox, devices, bac):
             failures = failures + 1 if row["quality"] == "comm_error" else 0
             devices[point] = dict(ts=ts, quality=row["quality"], failures=failures)
             current = row["quality"], row["value"]
-            if point != CONTACT or current != previous or tick - sent >= 10:
+            if spec.source != "contact" or current != previous or tick - sent >= 10:
                 while True:
                     try:
                         outbox.add([row])

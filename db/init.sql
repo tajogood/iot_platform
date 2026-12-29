@@ -136,3 +136,50 @@ CREATE INDEX IF NOT EXISTS data_issues_range ON data_issues(site_id,start_at);
 CREATE INDEX IF NOT EXISTS status_time ON gateway_status(site_id,gateway_id,received_at);
 CREATE INDEX IF NOT EXISTS reception_time ON reception_stats(site_id,bucket);
 CREATE TABLE IF NOT EXISTS quality_checkpoint(site_id text PRIMARY KEY, bucket timestamptz NOT NULL);
+
+-- Stage 4. Only committed samples enter the evaluator. The inbox survives restarts.
+CREATE TABLE IF NOT EXISTS rule_inbox (
+    seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, site_id text NOT NULL,
+    point_id text NOT NULL, ts timestamptz NOT NULL, value float8, quality text NOT NULL
+);
+CREATE TABLE IF NOT EXISTS rules (
+    site_id text, code text, trip float8 NOT NULL, release float8 NOT NULL,
+    hold_s integer NOT NULL CHECK(hold_s>=0), PRIMARY KEY(site_id,code)
+);
+INSERT INTO rules VALUES
+ ('demo','hvac',0.5,0.3,1800),('demo','power',1.30,1.15,0),
+ ('demo','co2',1000,900,600),('demo','heat',30,28,300),
+ ('demo','exhibit',0.10,0.15,180),('demo','leak',1,0,0),
+ ('demo','fire',1,0,0),('demo','fire_fault',1,0,0),
+ ('demo','silent',3,1,0),('demo','gateway',125,65,0)
+ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS calendars (
+    site_id text, day date, kind text NOT NULL, opens time NOT NULL,
+    closes time NOT NULL, note text NOT NULL, PRIMARY KEY(site_id,day)
+);
+CREATE TABLE IF NOT EXISTS rule_progress (
+    site_id text, code text, target text, last_ts timestamptz NOT NULL,
+    since_ts timestamptz, collecting boolean NOT NULL,
+    PRIMARY KEY(site_id,code,target)
+);
+CREATE TABLE IF NOT EXISTS alerts (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,site_id text NOT NULL,
+    code text NOT NULL,target text NOT NULL,title text NOT NULL,
+    opened_at timestamptz NOT NULL,recovered_at timestamptz,closed_at timestamptz,
+    stage text NOT NULL DEFAULT 'open' CHECK(stage IN ('open','acknowledged','acted','closed')),
+    detail jsonb NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS alert_active ON alerts(site_id,code,target)
+    WHERE recovered_at IS NULL;
+CREATE INDEX IF NOT EXISTS alert_time ON alerts(site_id,opened_at DESC);
+CREATE TABLE IF NOT EXISTS alert_actions (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    alert_id bigint REFERENCES alerts NOT NULL, actor text NOT NULL,
+    action text NOT NULL, note text NOT NULL, at timestamptz NOT NULL
+);
+CREATE TABLE IF NOT EXISTS notification_jobs (
+    alert_id bigint REFERENCES alerts, tier integer, due timestamptz NOT NULL,
+    attempts integer NOT NULL DEFAULT 0, status text NOT NULL DEFAULT 'pending',
+    last_error text, sent_at timestamptz, PRIMARY KEY(alert_id,tier)
+);
+CREATE INDEX IF NOT EXISTS notification_due ON notification_jobs(due) WHERE status='pending';

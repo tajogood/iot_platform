@@ -52,6 +52,10 @@ class Sensor(Strict):
             _, source, addr, unit, seconds, scale = BUILTINS[self.point_id]
             if (self.source,self.address,self.unit,self.interval_s,self.scale)!=(source,addr,unit,seconds,scale):
                 raise ValueError("기본 모의 장치의 통신 설정은 고정입니다")
+        elif self.source == "contact":
+            if (self.address not in (1,2) or self.unit!="bool" or self.interval_s!=1 or self.scale!=1
+                or self.point_id.split(".")[-1] != {1:"fire",2:"fire_fault"}[self.address]):
+                raise ValueError("화재수신기 접점 번호, 단위 또는 주기 오류")
         elif self.source == "modbus":
             units = {0:"degC",1:"%",2:"ppm",3:"kW",4:"ug/m3",5:"count"}
             if not 10<=self.address<=1009 or self.unit != units[(self.address-10)%6]:

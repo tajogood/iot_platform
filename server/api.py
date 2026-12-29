@@ -4,6 +4,7 @@ from fastapi import FastAPI, Depends
 import asyncio
 from server.registry import manage, views, seed, distribute
 from server.quality import monitor
+from server import alerts, rules
 from server.history import router, require_key
 from server.rollups import worker
 from fastapi.staticfiles import StaticFiles
@@ -19,16 +20,20 @@ async def lifespan(app):
     receiver = Receiver()
     client = start("server", (DATA, STATUS), receiver)
     app.state.mqtt = client
+    engine = asyncio.create_task(rules.worker())
+    mailer = asyncio.create_task(alerts.worker())
     quality = asyncio.create_task(monitor())
     dispatch = asyncio.create_task(distribute(client))
     task = asyncio.create_task(worker())
     try:
         yield
     finally:
+        engine.cancel()
+        mailer.cancel()
         quality.cancel()
         dispatch.cancel()
         task.cancel()
-        await asyncio.gather(quality,dispatch,task, return_exceptions=True)
+        await asyncio.gather(engine,mailer,quality,dispatch,task, return_exceptions=True)
         client.disconnect()
         client.loop_stop()
         if receiver.db:

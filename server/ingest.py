@@ -77,6 +77,9 @@ def save(db, payload):
                 INSERT INTO readings(site_id,point_id,ts,message_id,value,quality)
                 VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING ts""",
                 (SITE,r.point_id,r.ts,msg.message_id,r.value,r.quality)).fetchone()
+            if saved:
+                db.execute("INSERT INTO rule_inbox(site_id,point_id,ts,value,quality) VALUES (%s,%s,%s,%s,%s)",
+                           (SITE,r.point_id,r.ts,r.value,r.quality))
             if r.ts>datetime.now(timezone.utc)+timedelta(seconds=5):
                 flag(db,r,"clock")
             if not saved:

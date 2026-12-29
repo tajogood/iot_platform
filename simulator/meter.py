@@ -14,6 +14,8 @@ class Meter(ModbusDeviceContext):
     def getValues(self, func_code, address, count=1):
         if func_code == 4 and 10 <= address <= 1009 and count == 1:
             return [[235, 55, 650, 420, 18, 45][(address-10) % 6]]
+        if func_code==2 and address in (1,2) and count==1:
+            return [os.getenv("DEMO_FIRE_STATE") == {1:"fire",2:"fault"}[address]]
         if (func_code, address, count) == (2, 0, 1):
             return [bool(int(time.time() // 6) % 2)]
         if (func_code, address, count) == (4, 0, 1):

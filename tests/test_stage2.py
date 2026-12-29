@@ -126,3 +126,28 @@ def test_additional_sensor_frames(monkeypatch):
     assert len(udp)==2
     assert udp[0][:2]==bytes.fromhex("810a") and udp[0][6:8]==bytes.fromhex("1008")
     assert udp[1][:2]==bytes.fromhex("810a") and udp[1][6] & 0xfc==0 and udp[1][9]==12
+
+
+@pytest.mark.skipif(os.getenv("WIRE_TEST") != "1",reason="local simulator ports required")
+def test_fire_status_only(monkeypatch):
+    from contracts import Sensor
+    from gateway.collect import read
+    packets=[]
+    guard=modbus.read_only
+    def capture(out,data):
+        if out:
+            packets.append(bytes(data))
+        return guard(out,data)
+    monkeypatch.setattr(modbus,"read_only",capture)
+    async def inspect():
+        meter=modbus.client()
+        try:
+            for addr,metric in [(1,"fire"),(2,"fire_fault")]:
+                s=Sensor(point_id="mediaart.hall.safety."+metric,name=metric,source="contact",
+                         address=addr,unit="bool",interval_s=1)
+                raw,row=await read(s,meter,None)
+                assert raw==int(os.getenv("DEMO_FIRE_STATE")==("fire" if addr==1 else "fault"))
+        finally:
+            meter.close()
+    asyncio.run(inspect())
+    assert [p[7:] for p in packets]==[bytes.fromhex("0200010001"),bytes.fromhex("0200020001")]

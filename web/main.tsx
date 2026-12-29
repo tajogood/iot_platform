@@ -1,3 +1,4 @@
+import {Alerts} from './Alerts'
 import {Energy} from './Energy'
 import {Devices} from './Devices'
 import * as React from 'react'
@@ -79,6 +80,7 @@ function App(){
       </aside>
     </section>
     <Devices/>
+    <Alerts/>
     <div className="panel"><div className="top"><b>최근 전력 추이</b><small>최근 60건 · kW</small></div>
       <Trend rows={rows}/>
       <small>{values.length?'최저 '+Math.min(...values).toFixed(2)+' kW　 /　 최고 '+Math.max(...values).toFixed(2)+' kW':'정상 자료 없음'}</small>

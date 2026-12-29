@@ -67,6 +67,8 @@ def record(db,spec,state,actor,reason,create=False):
         db.execute(query,(SITE,pid,spec.name,spec.source,spec.address,rev,data,state))
     except UniqueViolation:
         raise HTTPException(409,"포인트 ID, 이름 또는 통신 주소 중복")
+    # Never carry a pending timer across tests, maintenance, or a remapped sensor.
+    db.execute("DELETE FROM rule_progress WHERE site_id=%s AND target=%s",(SITE,pid))
     log(db,pid,actor,reason,{"revision":rev,"state":state})
     return {"revision":rev,"point_id":pid,"state":state}
 
@@ -227,7 +229,7 @@ def change(pid:str,change:Change,actor=Depends(admin)):
                "maintenance":["testing","operating","disabled"],"disabled":["testing"]}
         if state!=prev and state not in paths[prev]:
             raise HTTPException(422,"허용되지 않은 상태 전환")
-        if pid==CONTACT and state!=prev and state!="operating" and not change.confirm_safety:
+        if current["source"]=="contact" and state!=prev and state!="operating" and not change.confirm_safety:
             raise HTTPException(422,"안전 신호 중지 재확인 필요")
         spec=change.spec or Sensor.model_validate(current["spec"])
         if change.restore is not None:
@@ -264,7 +266,7 @@ def replace(pid:str,item:Replacement,actor=Depends(admin)):
         s=Sensor.model_validate(cur["spec"])
         if cur["revision"]!=item.revision or s.serial!=item.old_serial or item.new_serial==s.serial:
             raise HTTPException(409,"기기 번호 또는 버전 불일치")
-        if pid==CONTACT and not item.confirm_safety:
+        if s.source=="contact" and not item.confirm_safety:
             raise HTTPException(422,"안전 신호 중지 재확인 필요")
         ts=db.execute("SELECT clock_timestamp() t").fetchone()["t"]
         if pid==ENERGY:
