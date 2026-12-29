@@ -24,6 +24,7 @@ docker compose ps
 ## 7단계 설치와 운영
 
 - [새 PC 설치, 기존 설치 업데이트, 백업·복구, 수집 중단 시험, 인증서 교체](docs/stage7.md)
+- [Docker 자동 인수 시험](docs/docker-checks.md) · [GitHub Actions 실행 결과](https://github.com/tajogood/iot_platform/actions/workflows/commissioning.yml)
 - [현장 시운전 및 인수 점검표](docs/commissioning.md)
 - [시공사 입력 서식](docs/contractor.csv) · [모의 작성 예시](docs/contractor-example.csv)
 
