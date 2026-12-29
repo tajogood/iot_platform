@@ -209,6 +209,59 @@ def check():
                 return canvas && Math.abs(canvas.clientWidth-canvas.closest('[aria-label]').clientWidth)<2
             }''')
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
+        import subprocess
+        page.set_viewport_size({'width':1440,'height':960})
+        click('센서 관리')
+        topic='farm/house4/env'
+        def publish(payload,retain=False):
+            subprocess.run(['docker','compose','exec','-T','field-broker','mosquitto_pub',
+                            '-h','localhost','-p','8883','--cafile','/field/server.crt',
+                            '-u','check','-P','ci-only','-q','1','-t',topic,'-m',payload]
+                           +(['-r'] if retain else []),check=True,timeout=12)
+        publish('{"env":{"temp":88,"rh":99}}',True)
+        for suffix,unit in [('temp','degC'),('rh','%')]:
+            click('+ 센서 등록')
+            page.get_by_label('통신 방식').select_option('mqtt')
+            page.locator('input[name=point]').fill('farm.house4.env.'+suffix)
+            page.locator('input[name=name]').fill('MQTT '+suffix)
+            page.get_by_label('JSON 측정값 경로').fill('env.'+suffix)
+            page.locator('input[name=unit]').fill(unit)
+            if suffix=='temp':
+                page.get_by_label('MQTT 토픽').fill('other/house4')
+                click('신규 등록 실행')
+                expect(page.get_by_text('외부 MQTT 설정과 허용 토픽 접두어를 확인하세요')).to_be_visible()
+            page.get_by_label('MQTT 토픽').fill(topic)
+            click('신규 등록 실행')
+            expect(page.get_by_text('설정 저장 완료')).to_be_visible()
+            click('관리 · MQTT '+suffix)
+            page.get_by_label('사유').fill('구독 시험')
+            click('시험 전환 실행')
+            expect(page.get_by_text('설정 저장 완료')).to_be_visible()
+        click('수신 모니터')
+        expect(page.get_by_text('구독 중',exact=True)).to_be_visible()
+        def samples():
+            return page.evaluate("""async () => (await (await fetch('/api/v1/manage/sensors/monitor?point_id=farm.house4.env.temp',
+                {headers:{'X-Sensor-Console':'1'}})).json()).history""")
+        assert samples()==[]
+        publish('{"bad":1}')
+        expect(page.get_by_text('JSON 경로·값 확인',exact=False)).to_be_visible()
+        publish('{"env":{"temp":21.8,"rh":63}}')
+        expect(page.locator('tr').filter(has_text='MQTT temp')).to_contain_text('21.8 degC')
+        expect(page.locator('tr').filter(has_text='MQTT rh')).to_contain_text('63 %')
+        assert len(samples())==1
+        page.get_by_label('표시 범위').select_option('mqtt')
+        shot('07-mqtt')
+        click('센서 관리')
+        for suffix in ('temp','rh'):
+            click('관리 · MQTT '+suffix)
+            page.get_by_label('작업 선택').select_option('disabled')
+            page.get_by_label('사유').fill('구독 종료')
+            click('사용 중지 실행')
+            expect(page.get_by_text('설정 저장 완료')).to_be_visible()
+        click('수신 모니터')
+        expect(page.get_by_text('미구독',exact=True)).to_be_visible()
+        publish('{"env":{"temp":77,"rh":84}}')
+        assert len(samples())==1
         browser.close()
 
 

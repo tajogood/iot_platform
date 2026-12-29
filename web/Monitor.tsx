@@ -4,12 +4,13 @@ import * as echarts from 'echarts/core'
 import './monitor.css'
 
 type Reading={ts:string,received_at:string,value:number|null,quality:string}
-type Sensor=Reading & {point_id:string,name:string,health:string,unit:string,period:number,gateway_id:string,source:string}
+type Sensor=Reading & {topic:string,point_id:string,name:string,health:string,unit:string,period:number,gateway_id:string,source:string}
 type Failure={sender:string,code:number,channel:string,last_at:string,attempts:number}
-type Snapshot={points:Sensor[],errors:Failure[],now:string,history:Reading[],selected:string|null}
+type Broker={status:string,subscribed:string[],rejected:string[],errors:Record<string,string>,last_seen:Record<string,string>}
+type Snapshot={mqtt:Broker,points:Sensor[],errors:Failure[],now:string,history:Reading[],selected:string|null}
 const clock=(s:string)=>s?new Date(s).toLocaleString('ko-KR',{hour12:false}):'—'
 const attention=(s:Sensor)=>['미수신','수신 지연','품질 확인'].includes(s.health)
-const route=(s:Sensor)=>s.gateway_id==='_direct'?'센서 직접 PUSH':s.gateway_id+' · '+(s.source==='push'?'HTTP PUSH':s.source)
+const route=(s:Sensor)=>s.gateway_id==='_mqtt'?'MQTT · '+s.topic:s.gateway_id==='_direct'?'센서 직접 PUSH':s.gateway_id+' · '+(s.source==='push'?'HTTP PUSH':s.source)
 const quality:Record<string,string>={good:'정상',stale:'오래된 값',comm_error:'통신 오류',out_of_range:'범위 초과'}
 const channels:Record<string,string>={direct:'센서 직접 PUSH',gateway:'게이트웨이 PUSH',heartbeat:'상태 보고'}
 const hints:Record<number,string>={
@@ -73,7 +74,7 @@ export function Monitor(){
   },[id,tick,auth,paused])
   const rows=data?.points||[]
   const current=rows.find(s=>s.point_id===id)
-  const visible=rows.filter(s=>(mode==='all'||(mode==='check'?attention(s):mode==='push'?s.source==='push':s.source!=='push'))
+  const visible=rows.filter(s=>(mode==='all'||(mode==='check'?attention(s):mode==='mqtt'?s.gateway_id==='_mqtt':mode==='push'?s.source==='push'&&s.gateway_id!=='_mqtt':s.source!=='push'))
     &&[s.point_id,s.name,s.health,route(s)].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
   const errors=(data?.errors||[]).filter(e=>!failedOnly||!current||e.sender===current.point_id||e.sender===current.gateway_id)
   return <div className="monitor alerts">
@@ -93,12 +94,21 @@ export function Monitor(){
         <div>정상 수신<b>{rows.filter(s=>s.health==='정상').length}개</b></div>
         <div>확인 필요<b>{rows.filter(attention).length}개</b></div>
       </div>
+      {(data.mqtt.status!=='미설정'||rows.some(r=>r.gateway_id==='_mqtt'))&&<div className="panel">
+        <b>외부 MQTT · {data.mqtt.status} · 구독 {data.mqtt.subscribed.length}개</b>
+        <div className="scroll"><table><thead><tr><th>토픽</th><th>구독 상태</th><th>최근 메시지</th><th>처리 결과</th></tr></thead>
+          <tbody>{Array.from(new Set(rows.filter(s=>s.gateway_id==='_mqtt').map(s=>s.topic))).map(t=>
+            <tr key={t}><td>{t}</td>
+              <td>{data.mqtt.subscribed.includes(t)?'구독 중':data.mqtt.rejected.includes(t)?'구독 거절':'미구독'}</td>
+              <td>{clock(data.mqtt.last_seen[t])}</td><td>{data.mqtt.errors[t]||(data.mqtt.last_seen[t]?'처리 완료':'—')}</td>
+            </tr>)}</tbody></table></div>
+      </div>}
       <div className="panel">
         <div className="fields">
           <label>센서 검색<input type="search" value={query} placeholder="이름, ID, 게이트웨이, 상태" onChange={e=>search(e.target.value)}/></label>
           <label>표시 범위<select value={mode} onChange={e=>filter(e.target.value)}>
             <option value="all">전체 센서</option><option value="check">확인 필요</option>
-            <option value="push">PUSH</option><option value="poll">폴링</option></select></label>
+            <option value="mqtt">외부 MQTT</option><option value="push">HTTP PUSH</option><option value="poll">폴링</option></select></label>
         </div>
         <small>마지막 측정 후 주기의 3배(최소 15초)가 지나면 지연으로 표시합니다. 센서명을 누르면 상세 내역이 열립니다.</small>
         <div className="scroll"><table><thead><tr><th>센서</th><th>수신 상태</th><th>최근 원본값</th><th>수집 경로</th><th>측정 시각</th><th>서버 수신 시각</th></tr></thead>

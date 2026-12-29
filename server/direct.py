@@ -16,6 +16,18 @@ from transport import SITE
 direct = APIRouter(prefix="/api/v1/sensors")
 
 
+def extract_value(raw,spec):
+    value=json.loads(raw)
+    for field in spec["value_path"].split("."):
+        value=value[field]
+    if isinstance(value,bool) and spec["unit"]!="bool":
+        raise ValueError()
+    value=float(value)
+    if not math.isfinite(value) or (spec["unit"]=="bool" and value not in (0,1)):
+        raise ValueError()
+    return value
+
+
 def receive(pid, key, message_id, raw):
     with connect() as db:
         row = db.execute("""SELECT p.state,p.spec,k.digest FROM points p
@@ -27,14 +39,7 @@ def receive(pid, key, message_id, raw):
         if row["state"] not in ("testing","operating","maintenance"):
             raise HTTPException(403,"시험 또는 운영 상태로 전환하세요")
         try:
-            value=json.loads(raw)
-            for field in row["spec"]["value_path"].split("."):
-                value=value[field]
-            if isinstance(value,bool) and row["spec"]["unit"]!="bool":
-                raise ValueError()
-            value=float(value)
-            if not math.isfinite(value) or (row["spec"]["unit"]=="bool" and value not in (0,1)):
-                raise ValueError()
+            value=extract_value(raw,row["spec"])
         except (ValueError,KeyError,TypeError,OverflowError,RecursionError):
             raise HTTPException(422,"측정값 경로와 숫자 형식을 확인하세요")
         reading=PushReading(point_id=pid,ts=datetime.now(timezone.utc),value=value,quality="good")

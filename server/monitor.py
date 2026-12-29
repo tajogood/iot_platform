@@ -61,7 +61,7 @@ def monitor(response:Response,point_id:str|None=None):
     response.headers["Cache-Control"]="no-store"
     with connect() as db:
         rows=db.execute("""SELECT p.point_id,p.name,p.state,p.source,p.spec->>'unit' AS unit,
-            coalesce(p.spec->>'gateway_id','gw-01') AS gateway_id,
+            p.spec->>'topic' AS topic, coalesce(p.spec->>'gateway_id','gw-01') AS gateway_id,
             (p.spec->>'interval_s')::int AS period,c.effective_at AS since,g.enabled,
             latest.ts,latest.received_at,latest.value,latest.quality
             FROM points p JOIN point_configs c USING(revision)
@@ -80,4 +80,5 @@ def monitor(response:Response,point_id:str|None=None):
                 WHERE site_id=%s AND point_id=%s ORDER BY ts DESC LIMIT 60""",(SITE,point_id)).fetchall()
         errors=db.execute("""SELECT sender,channel,code,attempts,last_at FROM push_rejections
             WHERE site_id=%s ORDER BY last_at DESC LIMIT 100""",(SITE,)).fetchall()
-    return dict(now=now,points=rows,history=history,errors=errors,selected=point_id)
+    from server.external_mqtt import subscriber
+    return dict(mqtt=subscriber.describe(),now=now,points=rows,history=history,errors=errors,selected=point_id)

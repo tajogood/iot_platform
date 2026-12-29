@@ -6,6 +6,7 @@ from server.registry import manage, views, seed, distribute
 from server.quality import monitor
 from server.gateways import inbound
 from server.direct import direct
+from server.external_mqtt import subscriber
 from server.monitor import capture
 from server import alerts, rules, reports, advice, ops
 from server.history import router, require_key
@@ -23,6 +24,7 @@ async def lifespan(app):
     receiver = Receiver()
     client = start("server", (DATA, STATUS), receiver)
     app.state.mqtt = client
+    field = asyncio.create_task(subscriber.run())
     watcher = asyncio.create_task(ops.watch())
     engine = asyncio.create_task(rules.worker())
     mailer = asyncio.create_task(alerts.worker())
@@ -32,13 +34,14 @@ async def lifespan(app):
     try:
         yield
     finally:
+        field.cancel()
         watcher.cancel()
         engine.cancel()
         mailer.cancel()
         quality.cancel()
         dispatch.cancel()
         task.cancel()
-        await asyncio.gather(watcher,engine,mailer,quality,dispatch,task, return_exceptions=True)
+        await asyncio.gather(field,watcher,engine,mailer,quality,dispatch,task, return_exceptions=True)
         client.disconnect()
         client.loop_stop()
         if receiver.db:

@@ -86,7 +86,11 @@ def log(db,pid,actor,kind,detail):
 def record(db,spec,state,actor,reason,create=False):
     db.execute("SELECT pg_advisory_xact_lock(317001)")
     pid=spec.point_id
-    if spec.source == "push" and spec.gateway_id != "_direct" and not db.execute(
+    if spec.gateway_id=="_mqtt" and (create or state=="testing"):
+        from server.external_mqtt import allowed
+        if not allowed(spec.topic):
+            raise HTTPException(422,"외부 MQTT 설정과 허용 토픽 접두어를 확인하세요")
+    if spec.source == "push" and spec.gateway_id not in ("_direct","_mqtt") and not db.execute(
         "SELECT 1 FROM push_gateways WHERE site_id=%s AND gateway_id=%s",
         (SITE,spec.gateway_id)).fetchone():
         raise HTTPException(422,"등록된 게이트웨이를 선택하세요")
@@ -256,7 +260,8 @@ def listing():
             elif ack["body"]["revision"]==revision:
                 result="applied"
         gateways=db.execute("SELECT gateway_id,name,enabled FROM push_gateways WHERE site_id=%s ORDER BY name",(SITE,)).fetchall()
-        return dict(points=rows,gateways=gateways,feedback=ack,revision=revision,application=result)
+        from server.external_mqtt import subscriber
+        return dict(points=rows,mqtt=subscriber.describe(),gateways=gateways,feedback=ack,revision=revision,application=result)
 
 
 @manage.get("/sensors/{pid}/history")

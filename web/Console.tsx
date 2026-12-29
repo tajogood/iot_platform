@@ -340,7 +340,8 @@ function Manage({ tab }: { tab: number }) {
     const spec = sensor?.spec || {
       point_id: val('point'),
       name: val('name'),
-      source:source==='direct'?'push':source,
+      source:(source==='direct'||source==='mqtt')?'push':source,
+      ...(source==='mqtt'?{gateway_id:'_mqtt',topic:val('topic'),value_path:val('value_path')}:{}),
       ...(source==='direct'?{gateway_id:'_direct',value_path:val('value_path')}:{}),
       ...(source==='push'?{gateway_id:val('gateway')} : {}),
       address: num('address'),
@@ -388,7 +389,8 @@ function Manage({ tab }: { tab: number }) {
     M('설정 저장 완료')
   }
   const direct = sensor?sensor.spec.gateway_id==='_direct':source==='direct'
-  const push = direct || (sensor?.spec.source ?? source)==='push'
+  const mqtt = sensor?sensor.spec.gateway_id==='_mqtt':source==='mqtt'
+  const push = mqtt || direct || (sensor?.spec.source ?? source)==='push'
   const options = !sensor
     ? push ? ['register'] : ['probe', 'register']
     : sensor.state === 'maintenance'
@@ -735,13 +737,14 @@ function Manage({ tab }: { tab: number }) {
                 {input('이름', 'name')}
                 <label>
                   통신 방식
-                  <select value={source} onChange={(e) => {F(e.target.value);U(['direct','push'].includes(e.target.value)?'register':'probe');M('')}}>
-                    {['modbus', 'bacnet', 'contact','push','direct'].map((x) => (
-                      <option key={x} value={x}>{x==='direct'?'센서 직접 PUSH':x==='push'?'게이트웨이 HTTP PUSH':x}</option>
+                  <select value={source} onChange={(e) => {F(e.target.value);U(['direct','push','mqtt'].includes(e.target.value)?'register':'probe');M('')}}>
+                    {['modbus', 'bacnet', 'contact','push','direct','mqtt'].map((x) => (
+                      <option key={x} value={x}>{x==='mqtt'?'외부 MQTT 구독':x==='direct'?'센서 직접 PUSH':x==='push'?'게이트웨이 HTTP PUSH':x}</option>
                     ))}
                   </select>
                 </label>
-                {direct ? <label>JSON 측정값 경로<input name="value_path" required defaultValue="value" maxLength={120}/></label> : push ? <label>게이트웨이<select name="gateway" required>
+                {mqtt && <label>MQTT 토픽<input name="topic" required maxLength={256} placeholder={data.mqtt.prefix+'house1/env'}/></label>}
+                {direct || mqtt ? <label>JSON 측정값 경로<input name="value_path" required defaultValue="value" maxLength={120}/></label> : push ? <label>게이트웨이<select name="gateway" required>
                   <option value="">장비 선택</option>
                   {data.gateways.filter((g:Item)=>g.enabled).map((g:Item)=><option key={g.gateway_id} value={g.gateway_id}>{g.name} · {g.gateway_id}</option>)}
                 </select></label>:input('주소', 'address', 'number', '10')}
@@ -750,7 +753,12 @@ function Manage({ tab }: { tab: number }) {
                 {!push && input('배율', 'scale', 'number', '0.1')}
               </div>
             )}
-            {!sensor && direct && <div className="sensorGuide">
+            {mqtt && <div className="sensorGuide">
+              외부 MQTT · {data.mqtt.status} · 허용 접두어 {data.mqtt.prefix||'미설정'}
+              {sensor && <div>{sensor.spec.topic} · {sensor.spec.value_path}</div>}
+              {!sensor && <div>서버 설정 후 토픽 전체를 입력하세요. 시험 전환 시 자동으로 구독합니다.</div>}
+            </div>}
+            {!sensor && (direct||mqtt) && <div className="sensorGuide">
               {'예시 JSON {"data":{"temp":23.5}} → 경로 data.temp · 주기는 예상 전송 간격입니다.'}
             </div>}
             <div className="fields">
@@ -822,7 +830,7 @@ function Manage({ tab }: { tab: number }) {
             rows={data.points.map((r: Item) => [
               r.name,
               states[r.state],
-              r.spec.gateway_id==='_direct'?'센서 직접 PUSH':r.spec.source==='push'?r.spec.gateway_id+' · HTTP PUSH':'gw-01 · '+r.spec.source+' 폴링',
+              r.spec.gateway_id==='_mqtt'?'MQTT · '+r.spec.topic:r.spec.gateway_id==='_direct'?'센서 직접 PUSH':r.spec.source==='push'?r.spec.gateway_id+' · HTTP PUSH':'gw-01 · '+r.spec.source+' 폴링',
               r.value==null?'—':r.value+' '+r.spec.unit,
               when(r.received_at),
               r.spec.interval_s + '초',

@@ -69,6 +69,11 @@ services:
     environment:
       DATABASE_URL: postgresql://postgres:${DB_PASSWORD}@db/${DB_NAME:-postgres}
       CONSOLE_LOGIN: "yes"
+      FIELD_MQTT_HOST: ${FIELD_MQTT_HOST:-}
+      FIELD_MQTT_PORT: ${FIELD_MQTT_PORT:-8883}
+      FIELD_MQTT_PREFIX: ${FIELD_MQTT_PREFIX:-}
+      FIELD_MQTT_USER: ${FIELD_MQTT_USER:-}
+      FIELD_MQTT_PASSWORD: ${FIELD_MQTT_PASSWORD:-}
       BACKUP_MARKER: /backups/.last-success
       READ_API_KEYS: ${READ_API_KEYS:-}
       ADVICE_AI_URL: ${ADVICE_AI_URL:-}

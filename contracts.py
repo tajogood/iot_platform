@@ -22,7 +22,8 @@ class Sensor(Strict):
     point_id: str = Field(pattern=r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){3}$", max_length=150)
     name: str = Field(min_length=1, max_length=80)
     source: Literal["modbus","bacnet","contact","counter","push"]
-    gateway_id: str = Field(default="gw-01",pattern=r"^(_direct|[a-z][a-z0-9_-]{1,47})$")
+    gateway_id: str = Field(default="gw-01",pattern=r"^(_direct|_mqtt|[a-z][a-z0-9_-]{1,47})$")
+    topic: str = Field(default="",max_length=256)
     value_path: str = Field(default="value", max_length=120, pattern=r"^[^\s.]+(\.[^\s.]+){0,7}$")
     address: int = Field(ge=0,le=1009)
     unit: Literal["degC","kW","kWh","bool","ppm","%","ug/m3","m3","count"]
@@ -50,6 +51,11 @@ class Sensor(Strict):
     def validate_spec(self):
         if self.low is not None and self.high is not None and self.low>=self.high:
             raise ValueError("정상 범위 오류")
+        if self.gateway_id == "_mqtt":
+            if not self.topic or any(c in self.topic for c in ("+", "#", "\x00")):
+                raise ValueError("정확한 MQTT 토픽이 필요합니다")
+        elif self.topic:
+            raise ValueError("외부 MQTT 센서만 토픽을 지정할 수 있습니다")
         if self.source == "push":
             if self.gateway_id == "gw-01" or self.point_id in BUILTINS or self.scale != 1 or self.address != 0:
                 raise ValueError("PUSH 센서 설정 오류")

@@ -17,7 +17,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Launch isolated simulator stack
-        run: sh start.sh
+        run: sh tests/field-broker.sh && sh start.sh
       - name: Exercise the built console
         run: |
           sudo apt-get install -y fonts-noto-cjk
