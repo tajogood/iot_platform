@@ -788,6 +788,66 @@ def check():
         expect(canvas).to_have_count(0)
         assert rules()[0]['config']['condition']['mode']=='schedule'
         assert command_history()==before_graph and group_poll()==[]
+        # Facility dashboard: shared layout, revision conflict and scoped controls.
+        board_url=origin+'/api/v1/manage/inventory/boards'
+        assert page.request.get(board_url,headers={'X-Actor':'reader-a','X-Admin-Key':key_a}).status==403
+        facilities=page.request.get(board_url,headers=admin_headers).json()
+        fa,fb=[str(next(f['id'] for f in facilities if f['customer']==company))
+               for company in ('고객 A','고객 B')]
+        def board_read(facility):
+            res=page.request.get(board_url+'/'+facility,headers=admin_headers)
+            assert res.status==200, res.status
+            return res.json()
+        assert board_read(fb)['points']==[]
+        assert page.request.put(board_url+'/'+fb,headers=admin_headers,
+            data=dict(revision=0,widgets=[dict(kind='chart',target=pid)])).status==422
+        assert update_sensor(25.3)==200
+        assert group_poll()==[]
+        click('사업장 관제')
+        page.get_by_label('관제 사업장').select_option(fa)
+        click('관제 화면 편집')
+        def add_widget(kind,target,title):
+            page.get_by_label('위젯 종류').select_option(kind)
+            if target:
+                page.get_by_label('연결 대상').select_option(target)
+            page.get_by_label('표시 이름').fill(title)
+            click('위젯 추가')
+        add_widget('temperature',pid,'관제 온도')
+        add_widget('gauge',pid,'온도 게이지')
+        add_widget('chart',pid,'온도 변화')
+        add_widget('alarms','','사업장 경보')
+        add_widget('control','gw-02/relay1','관제 환기')
+        expect(page.locator('.bdCard')).to_have_count(5)
+        expect(page.locator('.bdControl button').first).to_be_disabled()
+        page.locator('.bdCard').nth(1).get_by_role('button',name='앞으로 이동').click()
+        page.locator('.bdCard').first.get_by_role('button',name='넓게').click()
+        click('배치 저장')
+        expect(page.get_by_text('관제 화면 저장 완료',exact=True)).to_be_visible()
+        saved_board=board_read(fa)
+        assert saved_board['widgets'][0]['wide'] and saved_board['widgets'][0]['kind']=='gauge'
+        assert len(next(p['samples'] for p in saved_board['points'] if p['point_id']==pid))>1
+        assert page.request.put(board_url+'/'+fa,headers=admin_headers,
+            data=dict(revision=0,widgets=[])).status==409
+        page.get_by_label('관제 사업장').select_option(fb)
+        expect(page.locator('.bdCard')).to_have_count(0)
+        assert group_poll()==[]
+        page.get_by_label('관제 사업장').select_option(fa)
+        expect(page.locator('.bdCard').first.locator('h3')).to_have_text('온도 게이지')
+        expect(page.locator('.bdTrend')).to_be_visible()
+        assert update_sensor(26.1)==200
+        expect(page.locator('.bdValue').first).to_contain_text('26.1',timeout=11000)
+        shot('12-facility-board')
+        click('켜기')
+        page.get_by_label('제어 사유').fill('관제 화면 모의 시험')
+        click('명령 전송 확정')
+        expect(page.get_by_text('명령 접수 · 장비 응답을 확인하세요.')).to_be_visible()
+        board_command,=group_poll()
+        assert board_command['channel']=='relay1' and board_command['desired']
+        assert device(board_command['command_id']+'/result',dict(actual=True)).status==200
+        click('지금 갱신')
+        expect(page.locator('.bdControl')).to_contain_text('켜기 성공')
+        page.set_viewport_size({'width':390,'height':850})
+        assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
         browser.close()
 
 

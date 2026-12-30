@@ -71,23 +71,27 @@ def history(gid:str,response:Response):
 @manage.post("/gateways/{gid}/commands")
 def issue(gid:str,item:Order,actor=Depends(admin)):
     with connect() as db:
-        row=gateway(db,gid,True)
-        if not row["ready"] or item.model_dump(include={"channel","name","kind"}) not in row["outputs"]:
-            raise HTTPException(409,"게이트웨이 제어 연결과 출력 목록을 확인하세요")
-        active=db.execute("""SELECT 1 FROM control_commands WHERE site_id=%s AND gateway_id=%s
-            AND channel=%s AND status IN ('queued','sent') AND expires_at>clock_timestamp()""",
-            (SITE,gid,item.channel)).fetchone()
-        if active:
-            raise HTTPException(409,"이 채널에 처리 중인 명령이 있습니다")
-        result=db.execute("""INSERT INTO control_commands
-            (site_id,gateway_id,command_id,channel,label,kind,desired,actor,reason)
-            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING command_id,expires_at""",
-            (SITE,gid,item.command_id,item.channel,item.name,item.kind,item.desired,actor,item.reason)).fetchone()
-        if not result:
-            raise HTTPException(409,"이미 접수된 명령입니다. 이력을 확인하세요")
-        from server.automation import pause
-        pause(db,gid,"수동 명령 · 중지",item.channel)
-        return result
+        return enqueue(db,gid,item,actor)
+
+
+def enqueue(db,gid,item,actor):
+    row=gateway(db,gid,True)
+    if not row["ready"] or item.model_dump(include={"channel","name","kind"}) not in row["outputs"]:
+        raise HTTPException(409,"게이트웨이 제어 연결과 출력 목록을 확인하세요")
+    active=db.execute("""SELECT 1 FROM control_commands WHERE site_id=%s AND gateway_id=%s
+        AND channel=%s AND status IN ('queued','sent') AND expires_at>clock_timestamp()""",
+        (SITE,gid,item.channel)).fetchone()
+    if active:
+        raise HTTPException(409,"이 채널에 처리 중인 명령이 있습니다")
+    result=db.execute("""INSERT INTO control_commands
+        (site_id,gateway_id,command_id,channel,label,kind,desired,actor,reason)
+        VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING command_id,expires_at""",
+        (SITE,gid,item.command_id,item.channel,item.name,item.kind,item.desired,actor,item.reason)).fetchone()
+    if not result:
+        raise HTTPException(409,"이미 접수된 명령입니다. 이력을 확인하세요")
+    from server.automation import pause
+    pause(db,gid,"수동 명령 · 중지",item.channel)
+    return result
 
 
 @manage.post("/gateways/{gid}/commands/{cid}/cancel")

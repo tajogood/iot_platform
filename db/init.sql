@@ -301,3 +301,11 @@ ALTER TABLE output_rules ADD COLUMN IF NOT EXISTS additional_commands uuid[] NOT
 ALTER TABLE output_rules ADD COLUMN IF NOT EXISTS pending_target boolean;
 ALTER TABLE output_rules ADD COLUMN IF NOT EXISTS pending_since timestamptz;
 ALTER TABLE output_rules ADD COLUMN IF NOT EXISTS evaluated_at timestamptz;
+
+CREATE TABLE IF NOT EXISTS facility_boards (
+    site_id text NOT NULL, facility_id bigint NOT NULL, revision bigint NOT NULL,
+    widgets jsonb NOT NULL, actor text NOT NULL, updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY(site_id,facility_id),
+    FOREIGN KEY(site_id,facility_id) REFERENCES inventory_nodes(site_id,id)
+);
+CREATE INDEX IF NOT EXISTS commands_by_output ON control_commands(site_id,gateway_id,channel,created_at DESC);
