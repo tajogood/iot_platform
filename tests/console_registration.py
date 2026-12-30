@@ -347,7 +347,7 @@ def check():
         click('+ 고객사 추가')
         page.get_by_label('고객사명',exact=True).fill('고객 A')
         click('고객사 등록')
-        expect(page.get_by_text('같은 위치에 이미 등록된 이름입니다.')).to_be_visible()
+        expect(page.get_by_role('alert')).to_contain_text('같은 위치에 이미 등록된 이름')
         create_branch('고객 B')
         second='고객 B / 시험 농장 / 1동'
         click('+ 고객사 추가')
