@@ -271,3 +271,19 @@ CREATE TABLE IF NOT EXISTS customer_readers (
 
 ALTER TABLE customer_readers ADD COLUMN IF NOT EXISTS dashboard jsonb NOT NULL DEFAULT '{}';
 ALTER TABLE customer_readers ADD COLUMN IF NOT EXISTS dashboard_revision bigint NOT NULL DEFAULT 0;
+
+ALTER TABLE push_gateways ADD COLUMN IF NOT EXISTS control_seen timestamptz;
+ALTER TABLE push_gateways ADD COLUMN IF NOT EXISTS outputs jsonb NOT NULL DEFAULT '[]';
+
+CREATE TABLE IF NOT EXISTS control_commands (
+    site_id text NOT NULL, gateway_id text NOT NULL, command_id uuid PRIMARY KEY,
+    channel text NOT NULL, label text NOT NULL, kind text NOT NULL, desired boolean NOT NULL,
+    actor text NOT NULL, reason text NOT NULL, created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    expires_at timestamptz NOT NULL DEFAULT clock_timestamp()+interval '30 seconds',
+    claimed_at timestamptz, finished_at timestamptz, actual boolean, note text NOT NULL DEFAULT '',
+    status text NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','sent','success','failed','cancelled')),
+    FOREIGN KEY(site_id,gateway_id) REFERENCES push_gateways(site_id,gateway_id)
+);
+CREATE INDEX IF NOT EXISTS control_recent ON control_commands(site_id,gateway_id,created_at DESC);
+CREATE INDEX IF NOT EXISTS control_active ON control_commands(site_id,gateway_id,expires_at)
+    WHERE status IN ('queued','sent');

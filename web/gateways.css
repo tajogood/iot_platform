@@ -5,3 +5,9 @@
 .fleet code{display:block;background:#eff5fa;color:#184361;padding:12px;border-radius:8px;overflow-wrap:anywhere}
 .fleet [role=alert]{color:#a32b17}
 .fleet .scroll{max-width:100%}
+.fleet .outputs{margin:14px 0;background:#f5f9fb;padding:16px;border-radius:12px;overflow-wrap:anywhere}
+.fleet .outputLine{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 0;border-top:1px solid #dae4ec}
+.fleet .outputLine>div{flex:1 1 160px}
+.fleet .outputs .scroll{overflow:auto;max-height:360px}
+.fleet .outputs form{padding:12px;background:white;border-radius:10px}
+.fleet .outputs label{display:block;margin:10px 0}

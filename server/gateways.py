@@ -95,6 +95,9 @@ def update(gid:str, item:Update, response: Response, actor=Depends(admin)):
                  SITE,gid,item.revision)).fetchone()
             if not row:
                 raise HTTPException(409,"게이트웨이 목록을 새로고침하세요")
+            if item.action in ("pause","rotate","resume"):
+                from server.controls import reset_outputs
+                reset_outputs(db,gid)
             log(db,"gateway:"+gid,actor,item.action,item.model_dump())
     except UniqueViolation:
         raise HTTPException(409,"이미 사용 중인 이름입니다")

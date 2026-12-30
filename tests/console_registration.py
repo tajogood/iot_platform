@@ -549,6 +549,49 @@ def check():
         expect(page.get_by_role('button',name='관리 · 탐색 습도',exact=True)).to_be_visible()
         toggle.click()
         expect(page.get_by_text('미등록 후보 0개',exact=False)).to_be_visible(timeout=10000)
+        # Binary controls use an explicitly advertised, simulated output only.
+        output=dict(channel='relay1',name='모의 환기팬',kind='fan')
+        control=origin+'/api/v1/manage/gateways/gw-02/commands'
+        admin_headers={'X-Actor':'operator-test','X-Admin-Key':key}
+        def order():
+            return dict(**output,desired=True,command_id=str(uuid4()),reason='모의 시험')
+        def device(path='poll',data=None,secret=new_token,base=url):
+            return page.request.post(base+'commands/'+path,headers={'X-Gateway-Key':secret},
+                                     data=data if data is not None else dict(outputs=[output]))
+        assert device(secret=token).status==401
+        assert page.request.post(control,headers=admin_headers,data=order()).status==409
+        assert device().json()=={'commands':[]}
+        assert page.request.post(control,headers={'X-Actor':'reader-a','X-Admin-Key':key_a},data=order()).status==403
+        assert page.request.post(control,headers=admin_headers,data={**order(),'channel':'unknown'}).status==409
+        click('게이트웨이 관리')
+        box=page.locator('.gateway').filter(has_text='gw-02').first
+        box.get_by_role('button',name='장비 제어').click()
+        box.get_by_role('button',name='켜기',exact=True).click()
+        box.get_by_label('제어 사유').fill('환기 시험')
+        box.get_by_role('button',name='명령 전송 확정').click()
+        expect(box.locator('.outputs tbody')).to_contain_text('전달 대기')
+        assert page.request.post(control,headers=admin_headers,data=order()).status==409
+        cmd,=device().json()['commands']
+        assert cmd['channel']=='relay1' and cmd['desired'] is True
+        assert device().json()['commands']==[]
+        ack=cmd['command_id']+'/result'
+        assert device(ack,dict(actual=True),other,url.replace('gw-02','gw-03')).status==404
+        assert device(ack,dict(actual=True)).json()['status']=='success'
+        assert device(ack,dict(actual=True)).status==200
+        assert device(ack,dict(actual=False)).status==409
+        expect(box.locator('.outputs tbody')).to_contain_text('성공',timeout=10000)
+        failed=order()
+        assert page.request.post(control,headers=admin_headers,data=failed).status==200
+        assert device().json()['commands'][0]['command_id']==failed['command_id']
+        assert device(failed['command_id']+'/result',dict(actual=False,note='불일치')).json()['status']=='failed'
+        assert page.request.post(control,headers=admin_headers,data=failed).status==409
+        queued=order()
+        assert page.request.post(control,headers=admin_headers,data=queued).status==200
+        assert page.request.post(control+'/'+queued['command_id']+'/cancel',headers=admin_headers).status==200
+        assert device().json()['commands']==[]
+        assert page.request.post(control,headers=admin_headers,data=order()).status==200
+        assert device(data=dict(outputs=[])).json()['commands']==[]
+        assert page.request.get(control,headers=admin_headers).json()['history'][0]['status']=='cancelled'
         browser.close()
 
 

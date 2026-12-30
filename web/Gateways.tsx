@@ -1,3 +1,4 @@
+import { Controls } from './Controls'
 import * as React from 'react'
 import {useState,useEffect} from 'react'
 import './gateways.css'
@@ -19,6 +20,7 @@ export function Gateways(){
   const [credentials,setCredentials]=useState<{actor:string,key:string}>()
   const [manual,ask]=useState(false)
   const [selected,select]=useState('')
+  const [control,toggle]=useState('')
   async function api(path='',method='GET',body?:unknown){
     const headers:Record<string,string>={'Content-Type':'application/json','X-Sensor-Console':'1'}
     if(credentials){
@@ -100,10 +102,12 @@ export function Gateways(){
       <div className="meta">{r.protocol}　{r.location||'위치 미지정'}　·　마지막 수신 {date(r.last_seen)}　·　지연 기준 {r.timeout_s}초</div>
       <button onClick={()=>select(selected===r.gateway_id?'':r.gateway_id)} aria-expanded={selected===r.gateway_id}>연결 센서 {r.points.length}개 {selected===r.gateway_id?'접기':'보기'}</button>
       {r.protocol!=='MQTT'&&<>
+        <button aria-expanded={control===r.gateway_id} onClick={()=>toggle(control===r.gateway_id?'':r.gateway_id)}>장비 제어</button>
         <button disabled={busy} onClick={()=>edit(r)}>수정</button>
         <button disabled={busy||!!issued} onClick={()=>void save(r,'rotate')}>키 재발급</button>
         <button disabled={busy} onClick={()=>void save(r,r.enabled?'pause':'resume')}>{r.enabled?'수신 중지':'수신 재개'}</button>
       </>}
+      {control===r.gateway_id&&<Controls gid={r.gateway_id} api={api}/>}
       {selected===r.gateway_id&&<>
         <code>{r.protocol==='MQTT'?'sites/demo/gateways/gw-01/readings':'POST /api/v1/gateways/'+r.gateway_id+'/readings'}</code>
         {!!r.points.length&&<div className="scroll"><table><thead><tr><th>센서</th><th>상태</th><th>최근 값</th><th>품질</th><th>측정 시각</th></tr></thead>
