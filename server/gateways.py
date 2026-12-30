@@ -142,6 +142,10 @@ def ingest(gid:str,batch:Batch,x_gateway_key:str=Header(default="")):
             AND spec->>'gateway_id'=%s AND state IN ('testing','operating','maintenance')
             AND point_id=ANY(%s) ORDER BY point_id FOR SHARE""",(SITE,gid,list(ids))).fetchall()
         if len(allowed)!=len(ids):
+            from server.discovery import observe_gateway
+            known = db.execute("SELECT point_id FROM points WHERE site_id=%s AND point_id=ANY(%s)",
+                               (SITE,list(ids))).fetchall()
+            observe_gateway(gid,batch.readings,ids-{r["point_id"] for r in known})
             raise HTTPException(403,"연결 센서와 시험 또는 운영 상태를 확인하세요")
         now=datetime.now(timezone.utc)
         if any(not now-timedelta(days=7)<=r.ts<=now+timedelta(seconds=5) for r in batch.readings):

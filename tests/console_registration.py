@@ -502,6 +502,53 @@ def check():
             click('키 확인 완료')
             expect(page.get_by_text('일괄 온도',exact=True).first).to_be_visible()
             expect(page.get_by_text('일괄 습도',exact=True).first).to_be_visible()
+        # Authenticated, otherwise rejected gateway packets only supply candidate IDs.
+        def unknown_packet(point):
+            return dict(message_id=str(uuid4()),readings=[dict(point_id=point,
+                ts=datetime.now(timezone.utc).isoformat(),value=23.2,quality='good')])
+        unknown='farm.discover.env.temp'
+        assert send(token,unknown_packet('farm.denied.env.temp'))==401
+        assert send(new_token,unknown_packet(unknown))==403
+        assert page.request.get(origin+'/api/v1/manage/sensors/discovery',
+            headers={'X-Admin-Key':key_a,'X-Actor':'reader-a'}).status==403
+        toggle=page.get_by_text('미등록 센서 찾기',exact=True)
+        toggle.click()
+        expect(page.get_by_text('gw-02 · '+unknown,exact=True)).to_be_visible()
+        expect(page.get_by_text('gw-02 · farm.denied.env.temp',exact=True)).to_have_count(0)
+        page.get_by_text('gw-02 · '+unknown,exact=True).locator('../..').get_by_role('button').click()
+        expect(page.locator('input[name=point]')).to_have_value(unknown)
+        expect(page.locator('select[name=gateway]')).to_have_value('gw-02')
+        page.locator('input[name=name]').fill('탐색 온도')
+        page.locator('input[name=unit]').fill('degC')
+        click('신규 등록 실행')
+        expect(page.get_by_role('button',name='관리 · 탐색 온도',exact=True)).to_be_visible()
+        assert send(new_token,unknown_packet(unknown))==403
+
+        # Separate TLS discovery client must not replay retained data or store messages.
+        toggle.click()
+        click('MQTT 60초 탐색')
+        expect(page.get_by_text('MQTT · farm/# · 탐색 중',exact=False)).to_be_visible(timeout=15000)
+        topic='other/discover'
+        publish('{"outside":17}')
+        topic='farm/discover'
+        publish('{"env":{"rh":66},"token":789,"note":"hello"}')
+        target=page.get_by_text('farm/discover → env.rh',exact=True)
+        expect(target).to_be_visible(timeout=15000)
+        expect(page.get_by_text('other/discover → outside')).to_have_count(0)
+        expect(page.get_by_text('farm/discover → token')).to_have_count(0)
+        expect(page.get_by_text('gw-02 · '+unknown,exact=True)).to_have_count(0)
+        click('탐색 중지')
+        expect(page.get_by_role('button',name='MQTT 60초 탐색')).to_be_visible(timeout=12000)
+        target.locator('../..').get_by_role('button').click()
+        expect(page.get_by_label('MQTT 토픽')).to_have_value(topic)
+        expect(page.get_by_label('JSON 측정값 경로')).to_have_value('env.rh')
+        page.locator('input[name=point]').fill('farm.discover.env.rh')
+        page.locator('input[name=name]').fill('탐색 습도')
+        page.locator('input[name=unit]').fill('%')
+        click('신규 등록 실행')
+        expect(page.get_by_role('button',name='관리 · 탐색 습도',exact=True)).to_be_visible()
+        toggle.click()
+        expect(page.get_by_text('미등록 후보 0개',exact=False)).to_be_visible(timeout=10000)
         browser.close()
 
 

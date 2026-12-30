@@ -26,6 +26,14 @@ def allowed(topic):
                 and len(topic)>len(PREFIX) and not any(c in topic for c in ("+","#","\x00")))
 
 
+def configure_tls(client):
+    username=os.getenv("FIELD_MQTT_USER")
+    if username:
+        client.username_pw_set(username,os.getenv("FIELD_MQTT_PASSWORD"))
+    ca=Path("certs/field-ca.crt")
+    client.tls_set(str(ca) if ca.is_file() else None)
+
+
 def topics():
     with connect() as db:
         rows=db.execute("SELECT DISTINCT spec->>'topic' AS topic FROM points WHERE "+ACTIVE,(SITE,))
@@ -133,11 +141,7 @@ class Subscriber:
             return
         client=mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
         try:
-            username=os.getenv("FIELD_MQTT_USER")
-            if username:
-                client.username_pw_set(username,os.getenv("FIELD_MQTT_PASSWORD"))
-            ca=Path("certs/field-ca.crt")
-            client.tls_set(str(ca) if ca.is_file() else None)
+            configure_tls(client)
             client.on_connect=self.on_connect
             client.on_disconnect=self.on_disconnect
             client.on_connect_fail=lambda *_: self.reset("연결 실패 · 재시도 중")

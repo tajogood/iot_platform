@@ -1,3 +1,4 @@
+import { Discovery, type Candidate } from './Discovery'
 import { Bulk } from './Bulk'
 import * as React from 'react'
 import { useState, useEffect } from 'react'
@@ -247,6 +248,7 @@ function Manage({ tab }: { tab: number }) {
   const [data, D] = useState<Item>(),
     [id, I] = useState(''),
     [history, H] = useState<Item>()
+  const [candidate,selectCandidate]=useState<Candidate>()
   const [action, U] = useState('probe'),
     [source, F] = useState('modbus')
   const [group, G] = useState('sensor'),
@@ -446,6 +448,7 @@ function Manage({ tab }: { tab: number }) {
           H(undefined)
           M('')
           showLimits(false)
+          selectCandidate(undefined)
           F('modbus')
           U('probe')
           setEditing(true)
@@ -717,6 +720,16 @@ function Manage({ tab }: { tab: number }) {
       </div>}
       {data && tab === 6 && (
         <>
+          <Discovery api={api} disabled={busy||!!issued||editing} choose={item=>{
+            selectCandidate(item)
+            I('')
+            H(undefined)
+            M('')
+            showLimits(false)
+            F(item.point?'push':'mqtt')
+            U('register')
+            setEditing(true)
+          }}/>
           <Bulk headers={manual?{'X-Actor':actor,'X-Admin-Key':key}:{'X-Sensor-Console':'1'}} refresh={()=>void run(load)}/>
           <div className="sensorGuide">등록 후 관리 → 시험 전환을 실행하세요.
             기본 장비는 폴링 후 MQTT로 전송합니다. HTTP PUSH는 게이트웨이 또는 센서가 직접 전송합니다.</div>
@@ -747,7 +760,7 @@ function Manage({ tab }: { tab: number }) {
             </div>}
             {!sensor && (
               <div className="fields">
-                {input('센서 ID', 'point', 'text', 'mediaart.hall.env.temp_c')}
+                {input('센서 ID', 'point', 'text', candidate?candidate.point:'mediaart.hall.env.temp_c')}
                 {input('이름', 'name')}
                 <label>
                   통신 방식
@@ -757,12 +770,12 @@ function Manage({ tab }: { tab: number }) {
                     ))}
                   </select>
                 </label>
-                {mqtt && <label>MQTT 토픽<input name="topic" required maxLength={256} placeholder={data.mqtt.prefix+'house1/env'}/></label>}
-                {direct || mqtt ? <label>JSON 측정값 경로<input name="value_path" required defaultValue="value" maxLength={120}/></label> : push ? <label>게이트웨이<select name="gateway" required>
+                {mqtt && <label>MQTT 토픽<input name="topic" defaultValue={candidate?.topic} required maxLength={256} placeholder={data.mqtt.prefix+'house1/env'}/></label>}
+                {direct || mqtt ? <label>JSON 측정값 경로<input name="value_path" required defaultValue={candidate?.path||"value"} maxLength={120}/></label> : push ? <label>게이트웨이<select name="gateway" defaultValue={candidate?.gateway} required>
                   <option value="">장비 선택</option>
                   {data.gateways.filter((g:Item)=>g.enabled).map((g:Item)=><option key={g.gateway_id} value={g.gateway_id}>{g.name} · {g.gateway_id}</option>)}
                 </select></label>:input('주소', 'address', 'number', '10')}
-                {input('단위', 'unit', 'text', 'degC')}
+                {input('단위', 'unit', 'text', candidate?'':'degC')}
                 {input('주기 (초)', 'period', 'number', '60')}
                 {!push && input('배율', 'scale', 'number', '0.1')}
               </div>
