@@ -35,6 +35,8 @@ class Result(Strict):
 
 
 def reset_outputs(db,gid):
+    from server.automation import pause
+    pause(db,gid,"게이트웨이 변경 · 중지")
     db.execute("""UPDATE push_gateways SET outputs='[]',control_seen=NULL
                   WHERE site_id=%s AND gateway_id=%s""",(SITE,gid))
     db.execute("""UPDATE control_commands SET status='cancelled',finished_at=clock_timestamp()
@@ -62,7 +64,8 @@ def history(gid:str,response:Response):
                  THEN 'expired' ELSE status END AS status
             FROM control_commands WHERE site_id=%s AND gateway_id=%s ORDER BY created_at DESC LIMIT 100""",
             (SITE,gid)).fetchall()
-        return dict(**row,history=rows)
+        from server.automation import snapshot
+        return dict(**row,history=rows,**snapshot(db,gid))
 
 
 @manage.post("/gateways/{gid}/commands")
@@ -82,6 +85,8 @@ def issue(gid:str,item:Order,actor=Depends(admin)):
             (SITE,gid,item.command_id,item.channel,item.name,item.kind,item.desired,actor,item.reason)).fetchone()
         if not result:
             raise HTTPException(409,"이미 접수된 명령입니다. 이력을 확인하세요")
+        from server.automation import pause
+        pause(db,gid,"수동 명령 · 중지",item.channel)
         return result
 
 
@@ -107,6 +112,8 @@ def poll(gid:str,item:Poll,response:Response,x_gateway_key:str=Header(default=""
         authenticate(db,gid,x_gateway_key)  # locks the gateway until commit
         db.execute("""UPDATE push_gateways SET control_seen=clock_timestamp(),outputs=%s
             WHERE site_id=%s AND gateway_id=%s""",(Jsonb(outputs),SITE,gid))
+        from server.automation import evaluate
+        evaluate(db,gid,outputs)
         waiting=db.execute("""SELECT command_id,channel,label AS name,kind,desired,expires_at
             FROM control_commands WHERE site_id=%s AND gateway_id=%s AND status='queued'
             AND expires_at>clock_timestamp() ORDER BY created_at""",(SITE,gid)).fetchall()

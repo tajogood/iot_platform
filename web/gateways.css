@@ -11,3 +11,8 @@
 .fleet .outputs .scroll{overflow:auto;max-height:360px}
 .fleet .outputs form{padding:12px;background:white;border-radius:10px}
 .fleet .outputs label{display:block;margin:10px 0}
+.autoRules{margin:16px 0;border-block:1px solid #d7e3e5;padding-bottom:16px}
+.autoRules summary{cursor:pointer;color:#075e53;font-weight:700;padding:12px 0}
+.autoRule{margin:10px 0;padding:14px;background:white;border-radius:12px;line-height:1.6}
+.autoRules .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:10px}
+.autoRules .fields :is(select,input){display:block;margin-top:6px;max-width:100%;width:100%}

@@ -1,10 +1,11 @@
+import { Automation, type AutomationData } from './Automation'
 import * as React from 'react'
 import {useEffect,useState} from 'react'
 
 type Output={channel:string,name:string,kind:string}
 type Entry={command_id:string,label:string,channel:string,desired:boolean,actual:boolean|null,
   created_at:string,status:string,actor:string,reason:string,note:string,claimed_at:string|null}
-type Snapshot={ready:boolean,outputs:Output[],history:Entry[]}
+type Snapshot=AutomationData&{ready:boolean,outputs:Output[],history:Entry[]}
 const kinds:Record<string,string>={lamp:'조명',pump:'펌프',fan:'팬',relay:'릴레이'}
 const statuses:Record<string,string>={queued:'전달 대기',sent:'응답 대기',success:'성공',failed:'실패',cancelled:'취소'}
 const active=(r:Entry)=>['queued','sent'].includes(r.status)
@@ -65,6 +66,7 @@ export function Controls({gid,api}:{gid:string,api:(path:string,method?:string,b
       <button disabled={busy||!data?.ready} value="save">명령 전송 확정</button>
       <button type="button" disabled={busy} onClick={()=>select(undefined)}>돌아가기</button>
     </form>}
+    {data&&<Automation data={data} busy={busy} change={change}/>}
     <h4>제어 이력 · 최근 100건</h4>
     <div className="scroll"><table><thead><tr>
       {['요청 시각','대상','요청','결과','장비 보고','작업자','사유 · 응답'].map(h=><th key={h}>{h}</th>)}

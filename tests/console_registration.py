@@ -592,6 +592,69 @@ def check():
         assert page.request.post(control,headers=admin_headers,data=order()).status==200
         assert device(data=dict(outputs=[])).json()['commands']==[]
         assert page.request.get(control,headers=admin_headers).json()['history'][0]['status']=='cancelled'
+        # The device polls only when the test explicitly requests a decision.
+        sensors_url=origin+'/api/v1/manage/sensors'
+        current=next(r for r in page.request.get(sensors_url,headers=admin_headers).json()['points']
+                     if r['point_id']==pid)
+        assert page.request.put(sensors_url+'/'+pid,headers=admin_headers,data=dict(
+            revision=current['revision'],state='operating',verified=True,field_value=26.5,
+            screen_value=26.5,reason='자동제어 모의 검증')).status==200
+        def rules():
+            return page.request.get(control,headers=admin_headers).json()['rules']
+        def change_rule(action,version):
+            return page.request.post(control+'/rules/change',headers=admin_headers,
+                                     data=dict(action=action,version=version))
+        assert device().json()['commands']==[]
+        rule_url=control+'/rules'
+        assert page.request.post(rule_url,headers=admin_headers,data=dict(output=output,interval=5,
+            condition=dict(mode='sensor',point_id=direct_id,low=27,high=30,on_high=True))).status==409
+        box.get_by_text('자동제어 규칙 추가',exact=True).click()
+        box.get_by_label('제어 출력').select_option('relay1')
+        box.get_by_label('기준 센서').select_option(pid)
+        box.get_by_label('하한',exact=True).fill('27')
+        box.get_by_label('상한',exact=True).fill('30')
+        box.get_by_label('제어 방향').select_option('high')
+        box.get_by_label('최소 전환 간격 (초)').fill('5')
+        box.get_by_role('button',name='규칙 저장').click()
+        expect(box.locator('.autoRule')).to_contain_text('활성화 대기')
+        prior=rules()[0]['version']
+        assert update_sensor(32)==200
+        assert device().json()['commands']==[]
+        box.get_by_role('button',name='규칙 활성화').click()
+        expect(box.get_by_role('button',name='규칙 중지')).to_be_visible()
+        assert change_rule('enable',prior).status==409
+        assert device().json()['commands']==[]
+        assert send(new_token,dict(message_id=str(uuid4()),readings=[dict(
+            point_id=pid,ts=datetime.now(timezone.utc).isoformat(),value=32,quality='out_of_range')]))==200
+        assert device().json()['commands']==[]
+        assert '품질 이상' in rules()[0]['message']
+        assert update_sensor(30)==200
+        auto,=device().json()['commands']
+        assert auto['desired'] is True
+        assert device(auto['command_id']+'/result',dict(actual=True)).status==200
+        assert device().json()['commands']==[]
+        assert update_sensor(28)==200
+        assert device().json()['commands']==[]
+        assert update_sensor(27)==200
+        assert device().json()['commands']==[]
+        page.wait_for_timeout(5200)
+        off,=device().json()['commands']
+        assert off['desired'] is False
+        assert device(off['command_id']+'/result',dict(actual=None)).json()['status']=='failed'
+        assert device().json()['commands']==[]
+        assert not rules()[0]['enabled']
+        assert change_rule('delete',rules()[0]['version']).status==200
+        schedule=dict(output=output,interval=60,condition=dict(mode='schedule',start='22:00',end='06:00'))
+        saved=page.request.post(rule_url,headers=admin_headers,data=schedule)
+        assert change_rule('enable',saved.json()['version']).status==200
+        scheduled,=device().json()['commands']
+        from datetime import timedelta
+        hour=(datetime.fromisoformat(scheduled['expires_at'].replace('Z','+00:00'))-
+              timedelta(seconds=30)).astimezone(timezone(timedelta(hours=9))).hour
+        assert scheduled['desired']==(hour>=22 or hour<6)
+        assert device(scheduled['command_id']+'/result',dict(actual=scheduled['desired'])).status==200
+        assert page.request.post(control,headers=admin_headers,data=order()).status==200
+        assert not rules()[0]['enabled']
         browser.close()
 
 

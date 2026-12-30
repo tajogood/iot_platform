@@ -287,3 +287,12 @@ CREATE TABLE IF NOT EXISTS control_commands (
 CREATE INDEX IF NOT EXISTS control_recent ON control_commands(site_id,gateway_id,created_at DESC);
 CREATE INDEX IF NOT EXISTS control_active ON control_commands(site_id,gateway_id,expires_at)
     WHERE status IN ('queued','sent');
+
+CREATE TABLE IF NOT EXISTS output_rules (
+    site_id text NOT NULL, gateway_id text NOT NULL, channel text NOT NULL,
+    version uuid NOT NULL, config jsonb NOT NULL, enabled boolean NOT NULL DEFAULT false,
+    actor text NOT NULL, message text NOT NULL DEFAULT '활성화 대기',
+    activated_at timestamptz, last_command uuid REFERENCES control_commands(command_id),
+    PRIMARY KEY(site_id,gateway_id,channel),
+    FOREIGN KEY(site_id,gateway_id) REFERENCES push_gateways(site_id,gateway_id)
+);
