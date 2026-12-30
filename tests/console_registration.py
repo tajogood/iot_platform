@@ -688,6 +688,7 @@ def check():
         assert simulate(compound,values={pid:31,unknown:26})['target'] is False
         assert simulate(compound,values={pid:31,unknown:32},elapsed=1)['wait']==1
         expect(box.locator('.autoRule')).to_have_count(0,timeout=10000)
+        expect(box.locator(".outputLine")).to_have_count(2,timeout=10000)
         box.get_by_text('자동제어 규칙 추가',exact=True).click()
         box.get_by_label('제어 출력').select_option('relay1')
         box.get_by_role('checkbox',name='보조 팬 · relay2',exact=True).check()
@@ -774,6 +775,7 @@ def check():
         canvas.get_by_role('button',name='편집기 닫기').click()
         assert change_rule('delete',saved_rule['version']).status==200
         expect(box.locator('.autoRule')).to_have_count(0,timeout=10000)
+        expect(box.locator(".outputLine")).to_have_count(2,timeout=10000)
         box.get_by_role('button',name='시각적 규칙 만들기').click()
         canvas.get_by_label('흐름 입력').select_option('time')
         canvas.get_by_label('출력 선택 1').select_option('relay1')
