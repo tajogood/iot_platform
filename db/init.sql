@@ -225,3 +225,11 @@ CREATE TABLE IF NOT EXISTS push_rejections (
     last_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY(site_id,sender,channel,code)
 );
+
+CREATE TABLE IF NOT EXISTS sensor_thresholds (
+    site_id text NOT NULL, point_id text NOT NULL,
+    revision bigint NOT NULL, config jsonb NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY(site_id,point_id),
+    FOREIGN KEY(site_id,point_id) REFERENCES points(site_id,point_id)
+);

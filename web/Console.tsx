@@ -1,5 +1,6 @@
 import * as React from 'react'
 import { useState, useEffect } from 'react'
+import { Thresholds } from './Thresholds'
 import { Advice } from './Advice'
 import { Devices } from './Devices'
 
@@ -233,6 +234,7 @@ function Manage({ tab }: { tab: number }) {
   const [manual, setManual] = useState(tab !== 6)
   const [issued,issue] = useState<{pid:string,token:string}>()
   const endpoint = (pid:string) => location.origin+'/api/v1/sensors/'+pid+'/push'
+  const [limits,showLimits]=useState(false)
   const [editing, setEditing] = useState(false)
   const [actor, A] = useState(''),
     [key, K] = useState(''),
@@ -307,6 +309,7 @@ function Manage({ tab }: { tab: number }) {
     D(result)
     if (tab === 6) {
       setEditing(false)
+      showLimits(false)
       I('')
       H(undefined)
       U('probe')
@@ -434,10 +437,14 @@ function Manage({ tab }: { tab: number }) {
       {tab === 6 && <div className="sensorHead">
         <b>센서 목록 {data && '· ' + data.points.length + '개'}</b>
         {!manual && <button disabled={busy} onClick={() => run(load)}>새로고침</button>}
+        <button disabled={busy||!data} onClick={()=>{
+          setEditing(false);H(undefined);M('');showLimits(true)
+        }}>센서별 알림 기준</button>
         <button value="new" disabled={busy || !data || !!issued} onClick={() => {
           I('')
           H(undefined)
           M('')
+          showLimits(false)
           F('modbus')
           U('probe')
           setEditing(true)
@@ -711,6 +718,11 @@ function Manage({ tab }: { tab: number }) {
         <>
           <div className="sensorGuide">등록 후 관리 → 시험 전환을 실행하세요.
             기본 장비는 폴링 후 MQTT로 전송합니다. HTTP PUSH는 게이트웨이 또는 센서가 직접 전송합니다.</div>
+          {limits && <Thresholds points={data.points} busy={busy} close={()=>{showLimits(false);M('')}} save={(pid,body)=>run(async()=>{
+            await api('sensors/'+pid+'/thresholds','PUT',body)
+            await load()
+            M('알림 기준 저장 완료')
+          })}/>}
           {editing && (
           <form key={id} className="sensorForm"
             onSubmit={(e) => {
@@ -826,7 +838,7 @@ function Manage({ tab }: { tab: number }) {
             · 버전 {data.revision}
           </p>
           <Table
-            cols={['센서', '상태', '수집 방식', '최근 값', '수신 시각', '주기', '점검 종료', '설정']}
+            cols={['센서', '상태', '수집 방식', '최근 값', '수신 시각', '주기', '알림 기준', '점검 종료', '설정']}
             rows={data.points.map((r: Item) => [
               r.name,
               states[r.state],
@@ -834,12 +846,15 @@ function Manage({ tab }: { tab: number }) {
               r.value==null?'—':r.value+' '+r.spec.unit,
               when(r.received_at),
               r.spec.interval_s + '초',
+              [r.thresholds?.config.lower && '하한 '+r.thresholds.config.lower.trip,
+               r.thresholds?.config.upper && '상한 '+r.thresholds.config.upper.trip].filter(Boolean).join(' · ')||'—',
               when(r.maintenance_until),
               <button
                 onClick={() =>
                   run(async () => {
                     const h = await api('sensors/' + r.point_id + '/history')
                     I(r.point_id)
+                    showLimits(false)
                     H(h)
                     setEditing(true)
                     M('')

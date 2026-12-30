@@ -260,6 +260,65 @@ def check():
         assert len(samples())==1
         page.get_by_label('표시 범위').select_option('mqtt')
         shot('07-mqtt')
+        click('센서별 알림 기준')
+        sensor_id='farm.house4.env.temp'
+        page.get_by_label('알림 대상 센서').select_option(sensor_id)
+        page.get_by_label('상한 사용').check()
+        page.get_by_label('하한 사용').check()
+        def fill_rule(side,trip,release,hold):
+            for field,n in [('Trip',trip),('Release',release),('Hold',hold)]:
+                page.locator(f'input[name="{side+field}"]').fill(str(n))
+        fill_rule('upper',30,31,0)
+        fill_rule('lower',10,12,1)
+        click('알림 기준 저장')
+        expect(page.get_by_text('상한 복귀값은 상한 발생값보다 작아야 합니다')).to_be_visible()
+        fill_rule('upper',30,28,0)
+        shot('08-thresholds')
+        click('알림 기준 저장')
+        expect(page.get_by_text('알림 기준 저장 완료')).to_be_visible()
+        expect(page.get_by_text('하한 10 · 상한 30')).to_be_visible()
+        click('관리 · MQTT temp')
+        page.get_by_label('작업 선택').select_option('operating')
+        page.get_by_label('현장값').fill('21.8')
+        page.get_by_label('화면값').fill('21.8')
+        page.get_by_label('대조 확인').check()
+        page.get_by_label('사유').fill('시뮬레이터 대조')
+        click('운영 전환 실행')
+        expect(page.get_by_text('설정 저장 완료')).to_be_visible()
+
+        def alarm(code,active):
+            page.wait_for_function("""async ([pid,code,active]) => {
+                const feed=await (await fetch('/local/alerts?limit=500')).json()
+                const found=feed.items.filter(a=>a.target===pid && a.code===code)
+                return found.length===1 && (!found[0].recovered_at)===active
+            }""",arg=[sensor_id,code,active],polling=300,timeout=12000)
+
+        def temperature(value):
+            import json
+            publish(json.dumps({'env':{'temp':value,'rh':62}}))
+            page.wait_for_function("""async value=>{
+                const data=await (await fetch('/api/v1/manage/sensors/monitor?point_id=farm.house4.env.temp',
+                  {headers:{'X-Sensor-Console':'1'}})).json()
+                return data.history[0]?.value===value
+            }""",arg=value,polling=200)
+        temperature(32)
+        alarm('upper',True)
+        temperature(29)
+        page.wait_for_timeout(1200)
+        alarm('upper',True)
+        click('알림')
+        expect(page.get_by_text('센서 상한 초과',exact=True)).to_be_visible()
+        temperature(28)
+        alarm('upper',False)
+        temperature(9)
+        page.wait_for_timeout(1200)
+        assert not page.evaluate("""async()=> (await (await fetch('/local/alerts?limit=500')).json()).items.some(
+            a=>a.target==='farm.house4.env.temp' && a.code==='lower')""")
+        temperature(8)
+        alarm('lower',True)
+        temperature(12)
+        alarm('lower',False)
+        before_stop=len(samples())
         click('센서 관리')
         for suffix in ('temp','rh'):
             click('관리 · MQTT '+suffix)
@@ -271,7 +330,7 @@ def check():
         wait_subscription(False)
         expect(page.get_by_text('미구독',exact=True)).to_be_visible(timeout=15000)
         publish('{"env":{"temp":77,"rh":84}}')
-        assert len(samples())==1
+        assert len(samples())==before_stop
         browser.close()
 
 

@@ -11,7 +11,9 @@ from server.ingest import connect
 from server.rollups import floor, KST
 from transport import SITE, GATEWAY, CONTACT
 
+CUSTOM = {"upper":"센서 상한 초과","lower":"센서 하한 미달"}
 TITLES = {
+    **CUSTOM,
     "hvac": "운영 시간 외에 냉난방이 켜져 있습니다",
     "power": "같은 요일과 시간대보다 전력을 많이 사용합니다",
     "co2": "이산화탄소 농도가 높습니다. 환기 상태를 확인하세요",
@@ -86,16 +88,19 @@ def baseline(db,pid,ts,period):
         return median(r["mean"] for r in rows)
 
 
-def evaluate(db,event,spec,rules,now):
+def evaluate(db,event,spec,rules,now,thresholds=None):
     pid,ts,v=event["point_id"],event["ts"],event["value"]
     period=spec["interval_s"]
-    for code in codes(spec):
+    extra={}
+    if thresholds and ts>=thresholds["updated_at"]:
+        extra={k:v for k,v in thresholds["config"].items() if k in CUSTOM and v}
+    for code in codes(spec)+list(extra):
         if ts>now+timedelta(seconds=5):
             if code not in SAFETY or not v:
                 continue
             # Preserve an asserted contact even when its clock is unreliable.
             ts=now
-        rule=rules[code]
+        rule=extra[code] if code in extra else rules[code]
         prev=db.execute("SELECT * FROM rule_progress WHERE site_id=%s AND code=%s AND target=%s",
                         (SITE,code,pid)).fetchone()
         if prev and prev["last_ts"]>=ts:
@@ -106,6 +111,8 @@ def evaluate(db,event,spec,rules,now):
         insufficient=False
         evidence=dict(value=v,unit=spec["unit"],quality=event["quality"],name=spec["name"],
                       threshold=rule["trip"],required_s=rule["hold_s"])
+        if code in CUSTOM:
+            evidence["release"]=rule["release"]
         if v is None or (code not in SAFETY and event["quality"]!="good"):
             since=None
         else:
@@ -120,7 +127,7 @@ def evaluate(db,event,spec,rules,now):
                     trip,release=base*trip,base*release
             elif code in ("hvac","exhibit"):
                 applicable=calendar(db,ts)==(code=="exhibit")
-            if code=="exhibit":
+            if code in ("exhibit","lower"):
                 over,clear=v<trip,v>=release
             elif code in SAFETY or code=="power":
                 over,clear=v>=trip,v<=release
@@ -175,15 +182,18 @@ def watchdog(db,now,rules,points):
         checks.append((p,period,silence,bool(last)))
     # When every input has gone quiet together, avoid a storm of individual alerts
     # while waiting for the next minute heartbeat.
-    newest=max([p["effective_at"] for p in operating]+[r["ts"] for r in rows if r["ts"]])
+    local=[c for c in checks if c[0]["source"]!="push"]
+    local_ids={c[0]["point_id"] for c in local}
+    newest=max([c[0]["effective_at"] for c in local]+
+               [r["ts"] for r in rows if r["point_id"] in local_ids and r["ts"]],default=now)
     quiet=(now-newest).total_seconds()
-    common=len(checks)>1 and quiet>=min(c[1] for c in checks)*rules["silent"]["trip"] and age>=quiet
+    common=len(local)>1 and quiet>=min(c[1] for c in local)*rules["silent"]["trip"] and age>=quiet
     offline=age>=rules["gateway"]["trip"] or common
-    if offline or age<=rules["gateway"]["release"]:
+    if local and (offline or age<=rules["gateway"]["release"]):
         signal(db,"gateway",GATEWAY,offline,now,{"silence_s":age,"all_inputs_quiet":common})
     for p,period,silence,valid in checks:
         pid=p["point_id"]
-        if offline:
+        if offline and p["source"]!="push":
             signal(db,"silent",pid,False,now,{"reason":"게이트웨이 단절로 통합"})
         elif silence>=period*rules["silent"]["trip"]:
             signal(db,"silent",pid,True,now,{"silence_s":silence,"name":p["name"]})
@@ -199,6 +209,8 @@ def cycle(db,now,watch=True):
     rules={r["code"]:r for r in db.execute("SELECT * FROM rules WHERE site_id=%s",(SITE,))}
     points={p["point_id"]:p for p in db.execute("""SELECT p.*,c.effective_at FROM points p
         JOIN point_configs c USING(revision) WHERE p.site_id=%s""",(SITE,))}
+    limits={r["point_id"]:r for r in db.execute(
+        "SELECT point_id,config,updated_at FROM sensor_thresholds WHERE site_id=%s",(SITE,))}
     jobs=db.execute("""WITH batch AS (
         DELETE FROM rule_inbox WHERE seq IN (SELECT seq FROM rule_inbox WHERE site_id=%s
           ORDER BY seq LIMIT 1024) RETURNING *)
@@ -206,7 +218,7 @@ def cycle(db,now,watch=True):
     for event in jobs:
         p=points.get(event["point_id"])
         if p and p["state"]=="operating" and event["ts"]>=p["effective_at"]:
-            evaluate(db,event,p["spec"],rules,now)
+            evaluate(db,event,p["spec"],rules,now,limits.get(p["point_id"]))
     if watch:
         watchdog(db,now,rules,points.values())
     return len(jobs)

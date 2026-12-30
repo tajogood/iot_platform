@@ -248,8 +248,11 @@ def discover(request:Request):
 def listing():
     with connect() as db:
         rows=db.execute("SELECT p.*,c.maintenance_until,last_reading.value,last_reading.received_at             FROM points p JOIN point_configs c USING(revision)             LEFT JOIN LATERAL (SELECT value,received_at FROM readings                 WHERE site_id=p.site_id AND point_id=p.point_id ORDER BY ts DESC LIMIT 1)             last_reading ON true WHERE p.site_id=%s ORDER BY point_id",(SITE,)).fetchall()
+        limits={entry["point_id"]:entry for entry in db.execute(
+            "SELECT point_id,revision,config,updated_at FROM sensor_thresholds WHERE site_id=%s",(SITE,))}
         ack=db.execute("SELECT body,received_at FROM config_feedback WHERE request_id='config'").fetchone()
         for r in rows:
+            r["thresholds"]=limits.get(r["point_id"])
             r["due"]=[k for k in ("next_calibration","next_battery","warranty_until")
                       if r["spec"].get(k) and date.fromisoformat(r["spec"][k])<=date.today()+timedelta(days=30)]
         revision=max(r["revision"] for r in rows if r["source"]!="push")

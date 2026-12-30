@@ -3,7 +3,7 @@ import {useEffect, useState} from 'react'
 
 type Alert = {
   id:number, title:string, target:string, stage:'open'|'acknowledged'|'acted'|'closed',
-  opened_at:string, recovered_at:string|null, detail:{name?:string, value?:number, unit?:string}
+  opened_at:string, recovered_at:string|null, detail:{name?:string, value?:number, unit?:string, threshold?:number, release?:number, required_s?:number, end_reason?:string}
 }
 type Feed = {items:Alert[], collecting:string[]}
 type Rule = {code:string, title:string, trip:number, release:number, hold_s:number}
@@ -83,7 +83,8 @@ export function Alerts({initialSettings=false}:{initialSettings?:boolean}){
     {items.slice(offset,offset+4).map(a=><div key={a.id} data-alert={a.id} className="alert-row">
       <div><small>{format(a.opened_at)} · {a.detail.name||a.target}</small>
         <b className={a.recovered_at?'':'alarm'}>{a.title}</b>
-        <small>{stages[a.stage]}{a.recovered_at?' · 정상 복귀 '+format(a.recovered_at):''}</small></div>
+        {a.detail.release!=null&&<div><small>발생값 {a.detail.value} {a.detail.unit} · 기준 {a.detail.threshold} · 복귀 {a.detail.release} · 지속 조건 {a.detail.required_s}초</small></div>}
+        <small>{stages[a.stage]}{a.recovered_at?(a.detail.end_reason?' · 규칙 변경으로 판정 종료 ':' · 정상 복귀 ')+format(a.recovered_at):''}</small></div>
       {steps[a.stage]&&<button disabled={a.stage==='acted'&&!a.recovered_at}
         onClick={()=>{setSettings(false);setSelected(a);setMessage('')}}>{stages[steps[a.stage]!]}</button>}
     </div>)}

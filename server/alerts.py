@@ -11,13 +11,14 @@ from typing import Literal
 
 from fastapi import Depends, HTTPException, Query
 from pydantic import Field, model_validator
+from psycopg.types.json import Jsonb
 
 from contracts import Strict
 from server.history import router
 from server.ingest import connect
 from server.registry import admin, log, manage, views
 from server.rollups import KST
-from server.rules import TITLES, SAFETY, calendar, record_action
+from server.rules import CUSTOM, TITLES, SAFETY, calendar, record_action
 from transport import SITE
 
 
@@ -54,7 +55,7 @@ def list_rules():
 
 @manage.put("/rules/{code}")
 def edit_rule(code:str,rule:Rule,actor=Depends(admin)):
-    if code not in TITLES or code in SAFETY or code.startswith("ops_"):
+    if code not in TITLES or code in CUSTOM or code in SAFETY or code.startswith("ops_"):
         raise HTTPException(422,"안전 접점은 즉시 알림으로 고정됩니다")
     if (rule.release<0 or rule.trip<=0 or
         (rule.release<=rule.trip if code=="exhibit" else rule.release>=rule.trip) or
@@ -145,7 +146,7 @@ def email(job,recipient):
 
 
 def dispatch(db,now,send=email):
-    job=db.execute("""SELECT j.*,a.target,a.title,a.opened_at,a.stage,a.recovered_at
+    job=db.execute("""SELECT j.*,a.target,a.title,a.code,a.opened_at,a.stage,a.recovered_at
         FROM notification_jobs j JOIN alerts a ON a.id=j.alert_id
         WHERE a.site_id=%s AND j.status='pending' AND j.due<=%s
         ORDER BY due LIMIT 1 FOR UPDATE OF j SKIP LOCKED""",(SITE,now)).fetchone()
@@ -154,7 +155,7 @@ def dispatch(db,now,send=email):
     error=sent=None
     attempts=job["attempts"]
     due=job["due"]
-    if job["stage"]!="open":
+    if job["stage"]!="open" or (job["code"] in CUSTOM and job["recovered_at"] is not None):
         status="cancelled"
     elif os.getenv("ENABLE_DEMO_EMAIL")!="yes":
         status="disabled"
@@ -193,3 +194,53 @@ async def worker():
             logging.exception("발송 대기열 처리 실패")
             queued=False
         await asyncio.sleep(0.1 if queued else 2)
+
+
+class SensorLimits(Strict):
+    revision: int = Field(ge=0)
+    upper: Rule | None = None
+    lower: Rule | None = None
+
+
+@manage.put("/sensors/{pid}/thresholds")
+def set_thresholds(pid:str, limits:SensorLimits, actor=Depends(admin)):
+    hi,lo=limits.upper,limits.lower
+    if hi and hi.release>=hi.trip:
+        raise HTTPException(422,"상한 복귀값은 상한 발생값보다 작아야 합니다")
+    if lo and lo.release<=lo.trip:
+        raise HTTPException(422,"하한 복귀값은 하한 발생값보다 커야 합니다")
+    if hi and lo and lo.release>hi.release:
+        raise HTTPException(422,"하한 복귀값과 상한 복귀값 사이에 정상 구간이 필요합니다")
+    config=limits.model_dump(exclude={"revision"})
+    with connect() as db:
+        db.execute("SELECT pg_advisory_xact_lock(417001)")
+        point=db.execute("SELECT spec FROM points WHERE site_id=%s AND point_id=%s FOR SHARE",
+                         (SITE,pid)).fetchone()
+        if not point:
+            raise HTTPException(404,"센서를 찾을 수 없습니다")
+        if point["spec"]["unit"]=="bool" or point["spec"]["source"]=="contact":
+            raise HTTPException(422,"접점 신호에는 숫자 임계치를 적용할 수 없습니다")
+        prev=db.execute("SELECT revision,config FROM sensor_thresholds WHERE site_id=%s AND point_id=%s",
+                        (SITE,pid)).fetchone()
+        if limits.revision!=(prev["revision"] if prev else 0):
+            raise HTTPException(409,"다른 작업자가 기준을 변경했습니다. 새로고침하세요")
+        old=prev["config"] if prev else {}
+        if prev and old==config:
+            return {"revision":limits.revision}
+        db.execute("""INSERT INTO sensor_thresholds(site_id,point_id,revision,config)
+            VALUES (%s,%s,%s,%s) ON CONFLICT(site_id,point_id) DO UPDATE SET
+            config=excluded.config,revision=excluded.revision,updated_at=clock_timestamp()""",
+            (SITE,pid,limits.revision+1,Jsonb(config)))
+        for code in CUSTOM:
+            if old.get(code)==config.get(code):
+                continue
+            db.execute("DELETE FROM rule_progress WHERE site_id=%s AND target=%s AND code=%s",
+                       (SITE,pid,code))
+            ended=db.execute("""UPDATE alerts SET recovered_at=greatest(clock_timestamp(),opened_at),
+                detail=detail || '{"end_reason":"규칙 변경"}'::jsonb
+                WHERE site_id=%s AND target=%s AND code=%s AND recovered_at IS NULL
+                RETURNING id,recovered_at""",(SITE,pid,code)).fetchone()
+            if ended:
+                record_action(db,ended["id"],"recovered","규칙 변경으로 판정 종료",ended["recovered_at"],actor)
+        log(db,pid,actor,"센서 알림 기준 변경",dict(before=old,after=config))
+    return {"revision":limits.revision+1}
