@@ -260,6 +260,7 @@ def check():
         assert len(samples())==1
         page.get_by_label('표시 범위').select_option('mqtt')
         shot('07-mqtt')
+        click('센서 관리')
         click('센서별 알림 기준')
         sensor_id='farm.house4.env.temp'
         page.get_by_label('알림 대상 센서').select_option(sensor_id)
