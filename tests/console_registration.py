@@ -320,7 +320,7 @@ def check():
         alarm('lower',True)
         temperature(12)
         alarm('lower',False)
-        before_stop=len(samples())
+        assert samples()[0]["value"]==12
         click('센서 관리')
         for suffix in ('temp','rh'):
             click('관리 · MQTT '+suffix)
@@ -331,8 +331,11 @@ def check():
         click('수신 모니터')
         wait_subscription(False)
         expect(page.get_by_text('미구독',exact=True)).to_be_visible(timeout=15000)
+        stopped=samples()
+        assert stopped[0]["value"]==12
         publish('{"env":{"temp":77,"rh":84}}')
-        assert len(samples())==before_stop
+        page.wait_for_timeout(750)
+        assert samples()==stopped
         click('사업장 관리')
         def create_branch(company):
             for label,name in [('고객사',company),('사업장','시험 농장'),('구역','1동')]:
