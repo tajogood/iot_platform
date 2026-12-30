@@ -1,0 +1,15 @@
+.inventoryLayout{display:grid;grid-template-columns:minmax(205px,24%) minmax(0,1fr);gap:16px;margin-bottom:16px;align-items:start}
+.inventory .tree{padding:15px;max-height:75vh;overflow:auto}
+.inventory .tree button{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:left;background:none;overflow-wrap:anywhere;color:#324d63;margin-top:5px}
+.inventory .tree button:hover,.inventory .tree .addOrg{background:#eff6f4}
+.inventory .tree [aria-pressed=true]{color:white;background:#08695e}
+.inventory .tree small{font-weight:400}
+.inventory .placement{min-width:0;overflow-wrap:anywhere}
+.inventory .top{flex-wrap:wrap}
+.inventory .placement form{padding:6px 14px}
+.inventory input[type=checkbox]{width:18px;height:18px;accent-color:#087969;cursor:pointer;margin:0}
+.inventory summary{cursor:pointer;color:#07675b}
+.inventory .alert-tools{justify-content:space-between}
+.inventory [role=alert]{color:#943407}
+.inventory [role=status]{color:#08695e}
+@media(max-width:860px){.inventoryLayout{grid-template-columns:minmax(0,1fr)}.inventory .tree{max-height:280px}}

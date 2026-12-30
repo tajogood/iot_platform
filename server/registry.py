@@ -37,6 +37,7 @@ def admin(request:Request, key: str | None=Security(admin_key), actor: str=Heade
                 or request.headers.get("Sec-Fetch-Site") != "same-origin"
                 or not (route == "/api/v1/manage/probe" or route == "/api/v1/manage/sensors"
                         or route.startswith("/api/v1/manage/sensors/")
+                        or route == "/api/v1/manage/inventory" or route.startswith("/api/v1/manage/inventory/")
                         or route == "/api/v1/manage/gateways" or route.startswith("/api/v1/manage/gateways/"))):
             raise HTTPException(403,"인증 키가 필요합니다")
         try:

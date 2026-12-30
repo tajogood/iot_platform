@@ -233,3 +233,24 @@ CREATE TABLE IF NOT EXISTS sensor_thresholds (
     PRIMARY KEY(site_id,point_id),
     FOREIGN KEY(site_id,point_id) REFERENCES points(site_id,point_id)
 );
+
+-- Operator inventory hierarchy. Does not replace the ingestion site identifier.
+CREATE TABLE IF NOT EXISTS inventory_nodes (
+    site_id text NOT NULL,
+    id bigint GENERATED ALWAYS AS IDENTITY,
+    parent_id bigint,
+    depth smallint NOT NULL CHECK(depth BETWEEN 1 AND 3),
+    name text NOT NULL CHECK(length(name) BETWEEN 1 AND 80),
+    revision bigint NOT NULL DEFAULT 1,
+    PRIMARY KEY(site_id,id),
+    FOREIGN KEY(site_id,parent_id) REFERENCES inventory_nodes(site_id,id),
+    CHECK((depth=1)=(parent_id IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS inventory_siblings
+    ON inventory_nodes(site_id,coalesce(parent_id,0),lower(name));
+CREATE TABLE IF NOT EXISTS inventory_assignments (
+    site_id text NOT NULL, asset text NOT NULL,
+    zone_id bigint, revision bigint NOT NULL DEFAULT 1,
+    PRIMARY KEY(site_id,asset),
+    FOREIGN KEY(site_id,zone_id) REFERENCES inventory_nodes(site_id,id)
+);

@@ -6,6 +6,7 @@ from fastapi import HTTPException, Response
 from starlette.concurrency import run_in_threadpool
 
 from server.ingest import connect
+from server.inventory import layout, asset_key
 from server.registry import manage
 from transport import SITE
 
@@ -70,8 +71,11 @@ def monitor(response:Response,point_id:str|None=None):
                 WHERE site_id=p.site_id AND point_id=p.point_id ORDER BY ts DESC LIMIT 1) latest ON true
             WHERE p.site_id=%s ORDER BY p.name""",(SITE,)).fetchall()
         now=datetime.now(timezone.utc)
+        nodes,placements=layout(db)
         for row in rows:
             row["health"]=health(row,now)
+            key=asset_key(row["gateway_id"],row["point_id"])
+            row["zone_id"]=placements.get(key,{}).get("zone_id")
         history=[]
         if point_id:
             if not any(r["point_id"]==point_id for r in rows):
@@ -81,4 +85,4 @@ def monitor(response:Response,point_id:str|None=None):
         errors=db.execute("""SELECT sender,channel,code,attempts,last_at FROM push_rejections
             WHERE site_id=%s ORDER BY last_at DESC LIMIT 100""",(SITE,)).fetchall()
     from server.external_mqtt import subscriber
-    return dict(mqtt=subscriber.describe(),now=now,points=rows,history=history,errors=errors,selected=point_id)
+    return dict(nodes=nodes,mqtt=subscriber.describe(),now=now,points=rows,history=history,errors=errors,selected=point_id)

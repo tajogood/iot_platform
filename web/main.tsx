@@ -1,3 +1,4 @@
+import { Inventory } from './Inventory'
 import { Monitor } from './Monitor'
 import { Gateways } from './Gateways'
 import { Icon, Showcase } from './Showcase'
@@ -105,15 +106,15 @@ function App() {
           </svg>
           LARIX
         </div>
-        {[0,12,1,2,3,4,5,11,6,7,8,9,10].map(i => {
-          const name = i===12?'수신 모니터':i===11?'게이트웨이 관리':i===10?'전시관 시연':tabs[i]
+        {[0,12,1,2,3,4,5,13,11,6,7,8,9,10].map(i => {
+          const name = i===13?'사업장 관리':i===12?'수신 모니터':i===11?'게이트웨이 관리':i===10?'전시관 시연':tabs[i]
           return (
           <React.Fragment key={name}>
-            {[0, 4, 11, 10].includes(i) && (
+            {[0, 4, 13, 10].includes(i) && (
               <div className="group">
                 {
                   (
-                    { 0: '모니터링', 4: '운영 대응', 11: '장비 관리', 10: '시뮬레이션' } as Record<
+                    { 0: '모니터링', 4: '운영 대응', 13: '장비 관리', 10: '시뮬레이션' } as Record<
                       number,
                       string
                     >
@@ -122,7 +123,7 @@ function App() {
               </div>
             )}
             <button aria-current={tab === i ? 'page' : undefined} onClick={() => navigate(i)}>
-              <Icon n={i===12?7:i===11?9:i} />
+              <Icon n={i===13?0:i===12?7:i===11?9:i} />
               {name}
             </button>
           </React.Fragment>
@@ -131,18 +132,18 @@ function App() {
       <main>
         <header>
           <b>
-            미디어아트관 <small> / 시설 운영</small>
+            LARIX IoT <small> / 장비 운영</small>
           </b>
           <span>모의 자료</span>
         </header>
         <div className="pageTitle">
-          <h1>{tab === 12 ? '수신 모니터' : tab === 11 ? '게이트웨이 관리' : tab === 10 ? '전시관 시연' : tab === 0 ? '통합 현황' : tabs[tab]}</h1>
+          <h1>{tab === 13 ? '사업장 관리' : tab === 12 ? '수신 모니터' : tab === 11 ? '게이트웨이 관리' : tab === 10 ? '전시관 시연' : tab === 0 ? '통합 현황' : tabs[tab]}</h1>
           <button onClick={() => navigate(tab === 10 ? 0 : 10)}>
             <Icon n={tab === 10 ? 0 : 10} />
             {tab === 10 ? '현황으로 복귀' : '시연 모드'}
           </button>
         </div>
-        {tab === 12 ? <Monitor/> : tab === 11 ? <Gateways/> : tab === 10 ? (
+        {tab === 13 ? <Inventory/> : tab === 12 ? <Monitor/> : tab === 11 ? <Gateways/> : tab === 10 ? (
           <>
             <div className="demoNote">시연 전용 · 가상 전시관 4개 공간 · 수집 기록과 분리됨</div>
             <Showcase />

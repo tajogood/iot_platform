@@ -332,6 +332,55 @@ def check():
         expect(page.get_by_text('미구독',exact=True)).to_be_visible(timeout=15000)
         publish('{"env":{"temp":77,"rh":84}}')
         assert len(samples())==before_stop
+        click('사업장 관리')
+        def create_branch(company):
+            for label,name in [('고객사',company),('사업장','시험 농장'),('구역','1동')]:
+                page.get_by_label(label+'명',exact=True).fill(name)
+                click(label+' 등록')
+            expect(page.locator('.placement .top b')).to_have_text(company+' / 시험 농장 / 1동')
+        create_branch('고객 A')
+        click('이름 변경')
+        page.get_by_label('구역명',exact=True).fill('2동')
+        click('변경 저장')
+        first='고객 A / 시험 농장 / 2동'
+        expect(page.locator('.placement .top b')).to_have_text(first)
+        click('+ 고객사 추가')
+        page.get_by_label('고객사명',exact=True).fill('고객 A')
+        click('고객사 등록')
+        expect(page.get_by_text('같은 위치에 이미 등록된 이름입니다.')).to_be_visible()
+        create_branch('고객 B')
+        second='고객 B / 시험 농장 / 1동'
+        click('+ 고객사 추가')
+        page.get_by_label('gateway:gw-02',exact=True).check()
+        page.get_by_label('sensor:'+direct_id,exact=True).check()
+        page.get_by_label('배치할 구역').select_option(label=first)
+        click('선택 장비 배치')
+        expect(page.get_by_text('2대 배치 변경 완료')).to_be_visible()
+        page.get_by_label('gateway:gw-02',exact=True).check()
+        page.get_by_label('배치할 구역').select_option(label=second)
+        click('선택 장비 배치')
+        expect(page.get_by_text('1대 배치 변경 완료')).to_be_visible()
+        shot('09-inventory')
+        page.set_viewport_size({'width':390,'height':850})
+        assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+        page.set_viewport_size({'width':1440,'height':960})
+        # Reject a stale batch without applying the valid first row.
+        status=page.evaluate("""async pid=>(await fetch('/api/v1/manage/inventory/placements',{
+          method:'PUT',headers:{'X-Sensor-Console':'1','Content-Type':'application/json'},
+          body:JSON.stringify({zone_id:null,assets:[{key:'sensor:'+pid,revision:1},{key:'gateway:gw-02',revision:1}]})
+        })).status""",direct_id)
+        assert status==409
+        assert page.evaluate("async ()=>(await fetch('/api/v1/manage/inventory')).status")==403
+        page.reload()
+        click('수신 모니터')
+        page.get_by_label('사업장 범위').select_option(label='고객 A')
+        expect(page.get_by_role('button',name='직접 온도',exact=True)).to_be_visible()
+        expect(page.get_by_role('button',name='1동 온도',exact=True)).to_have_count(0)
+        page.get_by_label('사업장 범위').select_option(label=second)
+        expect(page.get_by_role('button',name='직접 온도',exact=True)).to_have_count(0)
+        click('1동 온도')
+        expect(page.get_by_label('최근 측정 추이')).to_be_visible()
+        expect(page.locator('.monitor table').filter(has_text='원본값').last).to_contain_text('22.7 degC')
         browser.close()
 
 

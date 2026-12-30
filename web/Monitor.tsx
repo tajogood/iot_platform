@@ -1,13 +1,14 @@
+import type {Place} from './Inventory'
 import * as React from 'react'
 import {useEffect,useState} from 'react'
 import * as echarts from 'echarts/core'
 import './monitor.css'
 
 type Reading={ts:string,received_at:string,value:number|null,quality:string}
-type Sensor=Reading & {topic:string,point_id:string,name:string,health:string,unit:string,period:number,gateway_id:string,source:string}
+type Sensor=Reading & {zone_id:number|null,topic:string,point_id:string,name:string,health:string,unit:string,period:number,gateway_id:string,source:string}
 type Failure={sender:string,code:number,channel:string,last_at:string,attempts:number}
 type Broker={status:string,subscribed:string[],rejected:string[],errors:Record<string,string>,last_seen:Record<string,string>}
-type Snapshot={mqtt:Broker,points:Sensor[],errors:Failure[],now:string,history:Reading[],selected:string|null}
+type Snapshot={nodes:Place[],mqtt:Broker,points:Sensor[],errors:Failure[],now:string,history:Reading[],selected:string|null}
 const clock=(s:string)=>s?new Date(s).toLocaleString('ko-KR',{hour12:false}):'—'
 const attention=(s:Sensor)=>['미수신','수신 지연','품질 확인'].includes(s.health)
 const route=(s:Sensor)=>s.gateway_id==='_mqtt'?'MQTT · '+s.topic:s.gateway_id==='_direct'?'센서 직접 PUSH':s.gateway_id+' · '+(s.source==='push'?'HTTP PUSH':s.source)
@@ -72,11 +73,16 @@ export function Monitor(){
     void load()
     return ()=>{active=false;controller.abort();clearTimeout(timer)}
   },[id,tick,auth,paused])
-  const rows=data?.points||[]
+  const [scope,pick]=useState('all')
+  const nodes=data?.nodes||[]
+  const places=new Map(nodes.map(n=>[n.id,n]))
+  const rows=(data?.points||[]).filter(s=>scope==='all'||(scope==='none'?s.zone_id==null:places.get(s.zone_id||0)?.ancestors.includes(Number(scope))))
   const current=rows.find(s=>s.point_id===id)
   const visible=rows.filter(s=>(mode==='all'||(mode==='check'?attention(s):mode==='mqtt'?s.gateway_id==='_mqtt':mode==='push'?s.source==='push'&&s.gateway_id!=='_mqtt':s.source!=='push'))
     &&[s.point_id,s.name,s.health,route(s)].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
-  const errors=(data?.errors||[]).filter(e=>!failedOnly||!current||e.sender===current.point_id||e.sender===current.gateway_id)
+  const errors=(data?.errors||[]).filter(e=>
+    (scope==='all'||rows.some(s=>e.sender===s.point_id||e.sender===s.gateway_id))&&
+    (!failedOnly||!current||e.sender===current.point_id||e.sender===current.gateway_id))
   return <div className="monitor alerts">
     <div className="alert-tools">
       <small>{data?clock(data.now)+' 기준':'수신 상태 조회'} · {paused?'갱신 정지':'5초마다 갱신'}</small>
@@ -89,13 +95,16 @@ export function Monitor(){
       <label>작업자 ID<input name="actor" required/></label><label>관리자 키<input type="password" name="key" required/></label>
       <button value="login">조회</button></form>}
     {data&&<>
+      <label>사업장 범위<select value={scope} onChange={e=>{pick(e.target.value);select('');focus(false)}}>
+        <option value="all">전체 고객사</option><option value="none">미배정</option>
+        {nodes.map(n=><option key={n.id} value={n.id}>{n.path}</option>)}</select></label>
       <div className="summary">
         <div>등록 센서<b>{rows.length}개</b></div>
         <div>정상 수신<b>{rows.filter(s=>s.health==='정상').length}개</b></div>
         <div>확인 필요<b>{rows.filter(attention).length}개</b></div>
       </div>
       {(data.mqtt.status!=='미설정'||rows.some(r=>r.gateway_id==='_mqtt'))&&<div className="panel">
-        <b>외부 MQTT · {data.mqtt.status} · 구독 {data.mqtt.subscribed.length}개</b>
+        <b>외부 MQTT · {data.mqtt.status} · 구독 {data.mqtt.subscribed.filter(t=>rows.some(s=>s.topic===t)).length}개</b>
         <div className="scroll"><table><thead><tr><th>토픽</th><th>구독 상태</th><th>최근 메시지</th><th>처리 결과</th></tr></thead>
           <tbody>{Array.from(new Set(rows.filter(s=>s.gateway_id==='_mqtt').map(s=>s.topic))).map(t=>
             <tr key={t}><td>{t}</td>
@@ -115,7 +124,7 @@ export function Monitor(){
           <tbody>{visible.map(s=><tr key={s.point_id} className={s.point_id===id?'picked':''}>
             <td><button aria-pressed={s.point_id===id} onClick={()=>select(id===s.point_id?'':s.point_id)}>{s.name}</button></td>
             <td><span className={attention(s)?'warning':s.health==='정상'?'healthy':'neutral'}>{s.health}</span></td>
-            <td>{s.value==null?'—':s.value+' '+s.unit}</td><td>{route(s)}</td><td>{clock(s.ts)}</td><td>{clock(s.received_at)}</td>
+            <td>{s.value==null?'—':s.value+' '+s.unit}</td><td>{route(s)}<br/><small>{places.get(s.zone_id||0)?.path||'미배정'}</small></td><td>{clock(s.ts)}</td><td>{clock(s.received_at)}</td>
           </tr>)}</tbody></table></div>
         {!visible.length&&<small>조건에 맞는 센서가 없습니다.</small>}
       </div>
