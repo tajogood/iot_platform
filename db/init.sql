@@ -268,3 +268,6 @@ CREATE TABLE IF NOT EXISTS customer_readers (
     PRIMARY KEY(site_id,username),
     FOREIGN KEY(site_id,customer_id) REFERENCES inventory_nodes(site_id,id)
 );
+
+ALTER TABLE customer_readers ADD COLUMN IF NOT EXISTS dashboard jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE customer_readers ADD COLUMN IF NOT EXISTS dashboard_revision bigint NOT NULL DEFAULT 0;

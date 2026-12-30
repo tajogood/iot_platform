@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from fastapi.responses import FileResponse
 from psycopg.errors import UniqueViolation
 from pydantic import Field
+from psycopg.types.json import Jsonb
 
 from contracts import Strict
 from server.ingest import connect
@@ -84,6 +85,30 @@ def customer_page():
         "Content-Security-Policy":"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"})
 
 
+def scope(db,x_customer_id,x_customer_key):
+    account=db.execute("""SELECT r.digest,r.dashboard,r.dashboard_revision,r.customer_id,n.name FROM customer_readers r
+        JOIN inventory_nodes n ON n.site_id=r.site_id AND n.id=r.customer_id AND n.depth=1
+        WHERE r.site_id=%s AND r.username=%s AND r.digest IS NOT NULL""",
+        (SITE,x_customer_id)).fetchone()
+    if not account or not x_customer_key or not hmac.compare_digest(account["digest"],digest(x_customer_key)):
+        raise HTTPException(401,"고객 계정 ID와 접속 키를 확인하세요")
+    points=db.execute("""SELECT p.point_id,p.name,p.state,p.spec->>'unit' AS unit,
+        (p.spec->>'interval_s')::int AS period,z.name AS zone,f.name AS facility,
+        f.id AS facility_id,z.id AS zone_id,a.visible_from,
+        r.ts,r.value,r.quality,r.received_at
+        FROM inventory_nodes f JOIN inventory_nodes z ON z.site_id=f.site_id AND z.parent_id=f.id AND z.depth=3
+        JOIN inventory_assignments a ON a.site_id=z.site_id AND a.zone_id=z.id
+        JOIN points p ON p.site_id=a.site_id AND a.asset=CASE
+            WHEN p.spec->>'gateway_id' IN ('_mqtt','_direct') THEN 'sensor:'||p.point_id
+            ELSE 'gateway:'||coalesce(p.spec->>'gateway_id','gw-01') END
+        LEFT JOIN LATERAL (SELECT ts,value,quality,received_at FROM readings
+            WHERE site_id=p.site_id AND point_id=p.point_id AND ts>=a.visible_from
+            AND received_at>=a.visible_from ORDER BY ts DESC LIMIT 1) r ON true
+        WHERE f.site_id=%s AND f.depth=2 AND f.parent_id=%s ORDER BY f.name,z.name,p.name""",
+        (SITE,account["customer_id"])).fetchall()
+    return account,points
+
+
 @customers.get("/api/v1/customer/overview")
 def overview(response:Response,point_id:str|None=None,x_customer_id:str=Header(default=""),
              x_customer_key:str=Header(default="")):
@@ -91,26 +116,11 @@ def overview(response:Response,point_id:str|None=None,x_customer_id:str=Header(d
     response.headers.update(PRIVATE)
     with connect() as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        account=db.execute("""SELECT r.digest,r.customer_id,n.name FROM customer_readers r
-            JOIN inventory_nodes n ON n.site_id=r.site_id AND n.id=r.customer_id AND n.depth=1
-            WHERE r.site_id=%s AND r.username=%s AND r.digest IS NOT NULL""",
-            (SITE,x_customer_id)).fetchone()
-        if not account or not x_customer_key or not hmac.compare_digest(account["digest"],digest(x_customer_key)):
-            raise HTTPException(401,"고객 계정 ID와 접속 키를 확인하세요")
-        points=db.execute("""SELECT p.point_id,p.name,p.state,p.spec->>'unit' AS unit,
-            (p.spec->>'interval_s')::int AS period,z.name AS zone,f.name AS facility,
-            f.id AS facility_id,z.id AS zone_id,a.visible_from,
-            r.ts,r.value,r.quality,r.received_at
-            FROM inventory_nodes f JOIN inventory_nodes z ON z.site_id=f.site_id AND z.parent_id=f.id AND z.depth=3
-            JOIN inventory_assignments a ON a.site_id=z.site_id AND a.zone_id=z.id
-            JOIN points p ON p.site_id=a.site_id AND a.asset=CASE
-                WHEN p.spec->>'gateway_id' IN ('_mqtt','_direct') THEN 'sensor:'||p.point_id
-                ELSE 'gateway:'||coalesce(p.spec->>'gateway_id','gw-01') END
-            LEFT JOIN LATERAL (SELECT ts,value,quality,received_at FROM readings
-                WHERE site_id=p.site_id AND point_id=p.point_id AND ts>=a.visible_from
-                AND received_at>=a.visible_from ORDER BY ts DESC LIMIT 1) r ON true
-            WHERE f.site_id=%s AND f.depth=2 AND f.parent_id=%s ORDER BY f.name,z.name,p.name""",
-            (SITE,account["customer_id"])).fetchall()
+        account,points=scope(db,x_customer_id,x_customer_key)
+        ids={p["point_id"] for p in points}
+        prefs=account["dashboard"]
+        dashboard={key:[pid for pid in prefs.get(key,[]) if pid in ids] for key in ("order","hidden")}
+        dashboard.update(compact=prefs.get("compact",False),revision=account["dashboard_revision"])
         history=[]
         if point_id is not None:
             match=next((r for r in points if r["point_id"]==point_id),None)
@@ -119,5 +129,32 @@ def overview(response:Response,point_id:str|None=None,x_customer_id:str=Header(d
             history=db.execute("""SELECT ts,value,quality,received_at FROM readings WHERE site_id=%s
                 AND point_id=%s AND ts>=%s AND received_at>=%s ORDER BY ts DESC LIMIT 60""",
                 (SITE,point_id,match["visible_from"],match["visible_from"])).fetchall()
-        return dict(customer=account["name"],points=points,history=history,selected=point_id,
+        return dict(dashboard=dashboard,customer=account["name"],points=points,history=history,selected=point_id,
                     now=db.execute("SELECT now() AS ts").fetchone()["ts"])
+
+
+class Dashboard(Strict):
+    order: list[str] = Field(max_length=10000)
+    hidden: list[str] = Field(max_length=10000)
+    compact: bool
+    revision: int = Field(ge=0)
+
+
+@customers.put("/api/v1/customer/dashboard")
+def save_dashboard(item:Dashboard,response:Response,x_customer_id:str=Header(default=""),
+                   x_customer_key:str=Header(default="")):
+    require_protected_console()
+    response.headers.update(PRIVATE)
+    with connect() as db:
+        account,points=scope(db,x_customer_id,x_customer_key)
+        ids={p["point_id"] for p in points}
+        for values in (item.order,item.hidden):
+            if len(set(values))!=len(values) or not set(values)<=ids:
+                raise HTTPException(422,"센서 배정 목록을 다시 확인하세요")
+        row=db.execute("""UPDATE customer_readers SET dashboard=%s,dashboard_revision=dashboard_revision+1
+            WHERE site_id=%s AND username=%s AND digest=%s AND dashboard_revision=%s
+            RETURNING dashboard_revision""",
+            (Jsonb(item.model_dump(exclude={"revision"})),SITE,x_customer_id,account["digest"],item.revision)).fetchone()
+        if not row:
+            raise HTTPException(409,"대시보드가 변경되었습니다. 새로고침 후 다시 편집하세요")
+        return dict(revision=row["dashboard_revision"])

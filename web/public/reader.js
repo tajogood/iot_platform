@@ -18,6 +18,7 @@ function choices(id,title,pairs){
   if(select.selectedIndex<0)select.selectedIndex=0
 }
 function clear(){
+  closeEditor()
   loaded=null
   for(const id of ['cards','history','facility','zone','heading','since','customer','stamp','total'])el(id).replaceChildren()
   el('dashboard').hidden=true
@@ -41,12 +42,19 @@ function render(data){
   el('logout').hidden=false
   el('dashboard').hidden=false
   el('customer').textContent=data.customer
-  el('stamp').textContent=time(data.now)+' 기준 · 한국 시간 · 10초마다 갱신 · 읽기 전용'
+  el('stamp').textContent=time(data.now)+' 기준 · 한국 시간 · 10초마다 갱신 · 센서 읽기 전용'
   choices('facility','전체 사업장',data.points.map(p=>[p.facility_id,p.facility]))
   const points=data.points.filter(p=>!el('facility').value||String(p.facility_id)===el('facility').value)
   choices('zone','전체 구역',points.map(p=>[p.zone_id,p.facility+' / '+p.zone]))
-  const rows=points.filter(p=>!el('zone').value||String(p.zone_id)===el('zone').value)
-  el('total').textContent=rows.length?'센서 '+rows.length+'개':'배정된 센서가 없습니다.'
+  const prefs=data.dashboard
+  const hidden=new Set(prefs.hidden)
+  el('cards').classList.toggle('compact',prefs.compact)
+  if(draft && (draft.revision!==prefs.revision || draft.ids!==identity(data.points))){
+    closeEditor()
+    el('error').textContent='설정이나 장비 배정이 변경되어 최신 목록을 불러왔습니다.'
+  }
+  const rows=ordered(points,prefs.order).filter(p=>!hidden.has(p.point_id)).filter(p=>!el('zone').value||String(p.zone_id)===el('zone').value)
+  el('total').textContent=rows.length?'센서 '+rows.length+'개':data.points.length?'표시할 센서가 없습니다. 필터나 카드 설정을 확인하세요.':'배정된 센서가 없습니다.'
   el('cards').replaceChildren()
   for(const p of rows){
     const button=document.createElement('button')
@@ -114,3 +122,80 @@ for(const id of ['zone','facility','close']){
   }
 }
 window.addEventListener('pagehide',()=>logout())
+
+let draft=null
+const identity=points=>JSON.stringify(points.map(p=>p.point_id).sort())
+function ordered(points,order){
+  const rank=new Map(order.map((pid,i)=>[pid,i]))
+  return [...points].sort((a,b)=>(rank.get(a.point_id)??order.length)-(rank.get(b.point_id)??order.length))
+}
+function closeEditor(){
+  draft=null
+  el('editor').hidden=true
+  el('edit').hidden=false
+  el('ordering').replaceChildren()
+  el('feedback').textContent=''
+}
+function drawEditor(){
+  el('ordering').replaceChildren()
+  draft.points.forEach((p,i)=>{
+    const row=node('div',''), label=node('label',''), box=document.createElement('input')
+    box.type='checkbox'
+    box.checked=!draft.hidden.has(p.point_id)
+    box.onchange=()=>box.checked?draft.hidden.delete(p.point_id):draft.hidden.add(p.point_id)
+    label.append(box,' '+p.name,node('small',p.facility+' / '+p.zone))
+    row.append(label)
+    for(const step of [-1,1]){
+      const j=i+step,button=node('button',step<0?'↑':'↓')
+      button.setAttribute('aria-label',p.name+(step<0?' 위로':' 아래로'))
+      button.disabled=j<0||j>=draft.points.length
+      button.onclick=()=>{
+        draft.points.splice(j,0,...draft.points.splice(i,1))
+        drawEditor()
+        el('ordering').children[j].scrollIntoView({block:'nearest'})
+      }
+      row.append(button)
+    }
+    el('ordering').append(row)
+  })
+}
+function edit(reset){
+  const prefs=loaded.dashboard
+  draft={revision:prefs.revision,ids:identity(loaded.points),points:ordered(loaded.points,reset?[]:prefs.order),
+         hidden:new Set(reset?[]:prefs.hidden)}
+  el('compact').checked=!reset&&prefs.compact
+  el('edit').hidden=true
+  el('editor').hidden=false
+  el('save').disabled=false
+  drawEditor()
+}
+el('edit').onclick=()=>edit(false)
+el('reset').onclick=()=>edit(true)
+el('cancel').onclick=closeEditor
+el('save').onclick=async()=>{
+  const session=auth,current=draft
+  el('save').disabled=true
+  el('editor').inert=true
+  try{
+    const r=await fetch('/api/v1/customer/dashboard',{method:'PUT',credentials:'omit',
+      headers:{...auth,'Content-Type':'application/json'},signal:AbortSignal.timeout(8000),
+      body:JSON.stringify({revision:draft.revision,order:draft.points.map(p=>p.point_id),
+        hidden:[...draft.hidden],compact:el('compact').checked})})
+    if(auth!==session)return
+    if(r.status===401)return logout('다시 로그인하세요.')
+    if(r.ok){
+      closeEditor()
+      selected=''
+      return refresh()
+    }
+    if(r.status===409||r.status===422){
+      await refresh()
+      if(auth===session)el('error').textContent='설정이나 배정이 변경되었습니다. 최신 목록에서 다시 편집하세요.'
+    }else throw Error()
+  }catch{
+    if(current===draft)el('feedback').textContent='저장을 확인할 수 없습니다. 새로고침 후 다시 시도하세요.'
+  }finally{
+    el('editor').inert=false
+    el('save').disabled=false
+  }
+}

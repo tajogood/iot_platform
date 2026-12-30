@@ -20,6 +20,14 @@
 <p id="stamp"></p>
 <div class="filters"><label>사업장<select id="facility"></select></label>
 <label>구역<select id="zone"></select></label></div>
+<button id="edit">대시보드 편집</button>
+<section id="editor" hidden>
+<h2>센서 카드 설정</h2><p>전체 사업장에 적용됩니다. 표시할 센서를 선택하고 화살표로 순서를 바꾸세요.</p>
+<label><input type="checkbox" id="compact"> 작은 카드로 보기</label>
+<div id="ordering"></div>
+<p role="status" id="feedback"></p>
+<button id="save">설정 저장</button> <button id="reset">기본 배치</button> <button id="cancel">취소</button>
+</section>
 <h2 id="total"></h2>
 <div id="cards"></div>
 <section id="detail" hidden>

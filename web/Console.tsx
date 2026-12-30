@@ -1,3 +1,4 @@
+import { Bulk } from './Bulk'
 import * as React from 'react'
 import { useState, useEffect } from 'react'
 import { Thresholds } from './Thresholds'
@@ -716,6 +717,7 @@ function Manage({ tab }: { tab: number }) {
       </div>}
       {data && tab === 6 && (
         <>
+          <Bulk headers={manual?{'X-Actor':actor,'X-Admin-Key':key}:{'X-Sensor-Console':'1'}} refresh={()=>void run(load)}/>
           <div className="sensorGuide">등록 후 관리 → 시험 전환을 실행하세요.
             기본 장비는 폴링 후 MQTT로 전송합니다. HTTP PUSH는 게이트웨이 또는 센서가 직접 전송합니다.</div>
           {limits && <Thresholds points={data.points} busy={busy} close={()=>{showLimits(false);M('')}} save={(pid,body)=>run(async()=>{

@@ -30,3 +30,13 @@ table{width:100%;border-collapse:collapse;text-align:left;font-size:14px;white-s
 th,td{padding:12px;border-bottom:1px solid #e0e9ee}
 th{position:sticky;top:0;background:#eff6f6}
 @media(max-width:540px){form,section{padding:18px}.filters{gap:4px}header{gap:8px}}
+#editor input{display:inline-block;width:auto;accent-color:#087668}
+#ordering{max-height:44vh;overflow:auto}
+#ordering div{display:flex;align-items:center;gap:6px;border-top:1px solid #edf1f6;padding:6px 0}
+#ordering label{flex:1;margin:0;min-width:0}
+#ordering small{display:block;margin-left:22px}
+#ordering button,#cancel,#reset{background:#edf4f6;color:#285168}
+#ordering button:disabled{opacity:.35}
+#cards.compact{grid-template-columns:repeat(auto-fit,minmax(min(185px,100%),1fr));gap:8px}
+#cards.compact button{padding:13px;font-size:15px}
+#cards.compact strong{font-size:19px;margin:6px 0}

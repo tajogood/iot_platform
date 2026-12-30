@@ -9,7 +9,7 @@ from server.direct import direct
 from server.external_mqtt import subscriber
 from server.monitor import capture
 from server.customers import customers
-from server import alerts, rules, reports, advice, ops
+from server import alerts, rules, reports, advice, ops, spreadsheets
 from server.history import router, require_key
 from server.rollups import worker
 from fastapi.staticfiles import StaticFiles

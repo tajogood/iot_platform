@@ -402,6 +402,11 @@ def check():
             return portal.request.get(endpoint,headers={'X-Customer-ID':username,'X-Customer-Key':secret})
         assert read('reader-a',key_a,pid).status==404
         assert read('reader-b',key_b,direct_id).status==404
+        def save_cards(username,secret,order):
+            return portal.request.put(origin+'/api/v1/customer/dashboard',
+                headers={'X-Customer-ID':username,'X-Customer-Key':secret},
+                data=dict(order=order,hidden=[],compact=False,revision=0))
+        assert save_cards('reader-b',key_b,[direct_id]).status==422
         assert read('reader-b',key_a).status==401
         assert read('reader-b',key_b,pid).json()['history']==[]
         assert read('reader-a',key_a,direct_id).json()['points'][0]['value'] is None
@@ -442,7 +447,59 @@ def check():
         click('계정 폐기')
         expect(page.get_by_text('폐기됨',exact=True)).to_be_visible()
         assert read('reader-b',rotated).status==401
+        def login_a():
+            portal.get_by_label('고객 계정 ID').fill('reader-a')
+            portal.get_by_label('접속 키').fill(key_a)
+            portal.get_by_role('button',name='로그인').click()
+        login_a()
+        expect(portal.locator('#cards button')).to_have_count(2)
+        portal.locator('#edit').click()
+        portal.locator('#ordering button').nth(1).click()
+        portal.locator('#ordering input').last.uncheck()
+        portal.locator('#compact').check()
+        portal.locator('#save').click()
+        expect(portal.locator('#cards.compact button')).to_have_count(1)
+        assert save_cards('reader-a',key_a,[]).status==409
+        portal.reload()
+        login_a()
+        expect(portal.locator('#cards.compact button')).to_have_count(1)
+        portal.locator('#edit').click()
+        portal.locator('#reset').click()
+        portal.locator('#save').click()
+        expect(portal.locator('#cards button')).to_have_count(2)
         portal.close()
+
+        from openpyxl import load_workbook
+        from tempfile import TemporaryDirectory
+        click('센서 관리')
+        page.get_by_text('엑셀 일괄 등록',exact=True).click()
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)/'batch.xlsx'
+            with page.expect_download() as download:
+                click('양식 다운로드')
+            download.value.save_as(path)
+            book=load_workbook(path)
+            sheet=book['센서 등록']
+            sheet.append(['farm.bulk.env.temp','일괄 온도','direct','degC',60])
+            sheet.append(['farm.bulk.env.temp','일괄 습도','direct','%',60])
+            book.save(path)
+            field=page.get_by_label('센서 엑셀 파일')
+            field.set_input_files(path)
+            click('파일 검증')
+            expect(page.get_by_text('등록 보류 · 오류 1건')).to_be_visible()
+            sheet['A3']='farm.bulk.env.humidity'
+            book.save(path)
+            field.set_input_files(path)
+            click('파일 검증')
+            click('2개 등록 확정')
+            expect(page.get_by_text('2개 등록 완료',exact=True)).to_be_visible()
+            with page.expect_download() as keys:
+                click('수신 키 저장')
+            import json
+            assert set(json.loads(keys.value.path().read_text()))=={'farm.bulk.env.temp','farm.bulk.env.humidity'}
+            click('키 확인 완료')
+            expect(page.get_by_text('일괄 온도',exact=True).first).to_be_visible()
+            expect(page.get_by_text('일괄 습도',exact=True).first).to_be_visible()
         browser.close()
 
 
