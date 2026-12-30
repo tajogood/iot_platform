@@ -1,0 +1,33 @@
+dialog.ruleCanvas{width:min(1150px,96vw);max-width:none;max-height:94dvh;margin:auto;padding:0;border:0;border-radius:18px;color:#173a39;background:white;box-shadow:0 22px 90px #10253544;font:14px system-ui,sans-serif}
+dialog.ruleCanvas[open]{display:flex;flex-direction:column}
+.ruleCanvas::backdrop{background:#10293593}
+.ruleCanvas .flowBar,.ruleCanvas .flowTools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 20px}
+.ruleCanvas .flowBar>b{font-size:20px}
+.ruleCanvas .flowBar button:last-child{margin-left:auto}
+.ruleCanvas .flowTools{background:#f3f7f8;padding-block:6px}
+.ruleCanvas .flowTools button,.ruleCanvas .flowBar button{font-size:13px;background:#e3efed;color:#14605a;margin:0;padding:9px 12px}
+.ruleCanvas .flowBar button[value=save]{background:#07695c;color:white}
+.ruleCanvas .flowHint{padding:9px 20px;color:#46605e;font-size:13px}
+.ruleCanvas .flowScroll{overflow:auto;min-height:240px;height:clamp(370px,56vh,620px);border-block:1px solid #dbe7e8;background:radial-gradient(#ccdeda 1px,transparent 1px) 0 0/16px 16px,#f5f9f9;overscroll-behavior:contain}
+.ruleCanvas .flowPlane{position:relative}
+.ruleCanvas .flowPlane svg{position:absolute;inset:0;pointer-events:none}
+.ruleCanvas .flowNode{position:absolute;width:210px;border-radius:13px;background:white;box-shadow:0 3px 14px #1b393916,0 0 0 1px #cbdbde}
+.ruleCanvas .flowNode:focus-within,.ruleCanvas .flowNode:hover{z-index:2}
+.ruleCanvas .handle{display:flex;justify-content:space-between;align-items:center;touch-action:none;user-select:none;cursor:grab;padding:10px 14px;border-radius:13px 13px 0 0;background:#284d68;color:white}
+.ruleCanvas .source .handle{background:#117368}
+.ruleCanvas .timer .handle{background:#615486}
+.ruleCanvas .sink .handle{background:#91502c}
+.ruleCanvas .handle:active{cursor:grabbing}
+.ruleCanvas .flowNode .port{position:absolute;top:46px;width:20px;height:20px;border:3px solid white;box-shadow:0 0 0 1px #79a9a4;background:#148577;border-radius:50%;margin:0;padding:0}
+.ruleCanvas .flowNode .in{left:-10px}
+.ruleCanvas .flowNode .out{right:-10px}
+.ruleCanvas .flowNode .hot,.ruleCanvas .flowNode .port:hover{background:#e06e2a;box-shadow:0 0 0 5px #ed9a524a}
+.ruleCanvas .nodeBody{padding:12px 16px;display:grid;gap:8px;grid-template-columns:minmax(0,1fr)}
+.ruleCanvas .nodeBody label,.ruleCanvas .flowBar label{margin:0;font-size:12px;color:#425b62}
+.ruleCanvas .nodeBody :is(input,select),.ruleCanvas .flowBar input,.ruleCanvas .flowBar select,.ruleCanvas .flowTools select{margin:0;padding:7px;font-size:13px;height:34px}
+.ruleCanvas .pair,.ruleCanvas .dayList{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.ruleCanvas .dayList input{display:inline-block;width:16px;height:16px;vertical-align:middle;margin:4px;accent-color:#07695c}
+.ruleCanvas .flowBar :is(input,select),.ruleCanvas .flowTools select{display:inline-block;width:auto}
+.ruleCanvas .flowBar input[type=number]{width:86px;margin-left:6px}
+.ruleCanvas .flowBar [role]{flex:1 1 180px;font-size:13px}
+@media(max-width:700px){dialog.ruleCanvas[open]{display:block;overflow:auto}.ruleCanvas .flowTools,.ruleCanvas .flowBar{padding:10px;gap:5px}.ruleCanvas .flowTools button{padding:7px}.ruleCanvas .flowScroll{height:390px}}

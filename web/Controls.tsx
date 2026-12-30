@@ -66,7 +66,10 @@ export function Controls({gid,api}:{gid:string,api:(path:string,method?:string,b
       <button disabled={busy||!data?.ready} value="save">명령 전송 확정</button>
       <button type="button" disabled={busy} onClick={()=>select(undefined)}>돌아가기</button>
     </form>}
-    {data&&<Automation preview={body=>api(path+"/rules/preview","POST",body)} data={data} busy={busy} change={change}/>}
+    {data&&<Automation saveGraph={async (body,version)=>{
+      await api(path+'/rules'+(version?'/'+version:''),version?'PUT':'POST',body)
+      void api(path).then(show).catch(e=>fail(e.message))
+    }} preview={body=>api(path+"/rules/preview","POST",body)} data={data} busy={busy} change={change}/>}
     <h4>제어 이력 · 최근 100건</h4>
     <div className="scroll"><table><thead><tr>
       {['요청 시각','대상','요청','결과','장비 보고','작업자','사유 · 응답'].map(h=><th key={h}>{h}</th>)}

@@ -36,7 +36,13 @@ class Schedule(Strict):
     end: str = Field(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
 
 
+class Position(Strict):
+    x: int = Field(ge=0,le=1600)
+    y: int = Field(ge=0,le=2400)
+
+
 class Rule(Strict):
+    layout: list[Position] = Field(default_factory=list,max_length=18)
     output: Output
     additional: list[Output] = Field(default_factory=list,max_length=7)
     hold: int = Field(default=0,ge=0,le=3600)
@@ -99,23 +105,36 @@ def check(db,gid,row,config):
         c.update(sensor)
 
 
-@manage.post("/gateways/{gid}/commands/rules")
-def create(gid:str,item:Rule,actor=Depends(admin)):
+def store_rule(gid,item,actor,previous=None):
     config=item.model_dump()
     with connect() as db:
         check(db,gid,gateway(db,gid,True),config)
+        if previous is not None:
+            # Replacing a paused rule and reserving all its outputs are one transaction.
+            old=db.execute("""DELETE FROM output_rules WHERE site_id=%s AND gateway_id=%s
+                AND version=%s AND NOT enabled RETURNING config""",(SITE,gid,previous)).fetchone()
+            if not old:
+                raise HTTPException(409,"규칙이 변경되었거나 활성 상태입니다. 다시 열어 주세요")
         occupied=db.execute("SELECT config FROM output_rules WHERE site_id=%s AND gateway_id=%s",
                             (SITE,gid)).fetchall()
         used={o["channel"] for r in occupied for o in targets(r["config"])}
         if any(o["channel"] in used for o in targets(config)):
             raise HTTPException(409,"다른 규칙에서 사용 중인 출력입니다")
         row=db.execute("""INSERT INTO output_rules(site_id,gateway_id,channel,version,config,actor)
-            VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING version""",
+            VALUES(%s,%s,%s,%s,%s,%s) RETURNING version""",
             (SITE,gid,item.output.channel,uuid4(),Jsonb(config),actor)).fetchone()
-        if not row:
-            raise HTTPException(409,"이 채널에 이미 규칙이 있습니다")
-        log(db,"gateway:"+gid,actor,"자동제어 규칙 저장",config)
+        log(db,"gateway:"+gid,actor,"자동제어 규칙 수정" if previous else "자동제어 규칙 저장",config)
         return row
+
+
+@manage.post("/gateways/{gid}/commands/rules")
+def create(gid:str,item:Rule,actor=Depends(admin)):
+    return store_rule(gid,item,actor)
+
+
+@manage.put("/gateways/{gid}/commands/rules/{version}")
+def replace(gid:str,version:UUID,item:Rule,actor=Depends(admin)):
+    return store_rule(gid,item,actor,version)
 
 
 def pause(db,gid,message,channel=None):

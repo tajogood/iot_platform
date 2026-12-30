@@ -731,6 +731,63 @@ def check():
         assert group_poll()==[]
         assert page.request.post(control,headers=admin_headers,data={**order(),**extra}).status==200
         assert not rules()[0]['enabled']
+        # Reopen the paused group from the form editor, change its graph, and verify persistence.
+        queued,=group_poll()
+        assert device(queued['command_id']+'/result',dict(actual=True)).status==200
+        previous=rules()[0]['version']
+        before_graph=command_history()
+        box.get_by_role('button',name='흐름 편집').click()
+        canvas=page.get_by_role('dialog',name='자동제어 흐름')
+        expect(canvas.locator('.flowNode')).to_have_count(6)
+        canvas.get_by_label('센서 1 보내기 단자',exact=True).click()
+        canvas.get_by_label('조건 받기 단자',exact=True).click()
+        canvas.get_by_role('button',name='흐름 저장').click()
+        expect(canvas.get_by_role('alert')).to_contain_text('연결되지 않은')
+        canvas.get_by_label('센서 1 보내기 단자',exact=True).click()
+        canvas.get_by_label('조건 받기 단자',exact=True).click()
+        canvas.get_by_label('조건 결합').select_option('or')
+        for i,v in enumerate(('31','25')):
+            canvas.get_by_label('시험값',exact=True).nth(i).fill(v)
+        canvas.get_by_label('시험 경과 (초)').fill('3')
+        canvas.get_by_role('button',name='흐름 시험').click()
+        expect(canvas.get_by_role('status')).to_contain_text('켜기')
+        handle=canvas.locator('[data-node=logic] .handle')
+        handle.scroll_into_view_if_needed()
+        rect=handle.bounding_box()
+        page.mouse.move(rect['x']+60,rect['y']+12)
+        page.mouse.down()
+        page.mouse.move(rect['x']+60,rect['y']+47,steps=6)
+        page.mouse.up()
+        expect(canvas.locator('[data-node=logic]')).to_have_css('top','265px')
+        shot('11-rule-canvas')
+        assert group_poll()==[]
+        canvas.get_by_role('button',name='흐름 저장').click()
+        expect(canvas).to_have_count(0)
+        saved_rule=rules()[0]
+        assert not saved_rule['enabled'] and saved_rule['version']!=previous
+        assert saved_rule['config']['condition']['operator']=='or'
+        assert saved_rule['config']['layout'][2]['y']==265
+        assert page.request.put(rule_url+'/'+previous,headers=admin_headers,data=compound).status==409
+        expect(box.locator('.autoRule')).to_contain_text(' OR ')
+        box.get_by_role('button',name='흐름 편집').click()
+        expect(canvas.locator('[data-node=logic]')).to_have_css('top','265px')
+        canvas.get_by_role('button',name='편집기 닫기').click()
+        assert change_rule('delete',saved_rule['version']).status==200
+        expect(box.locator('.autoRule')).to_have_count(0,timeout=10000)
+        box.get_by_role('button',name='시각적 규칙 만들기').click()
+        canvas.get_by_label('흐름 입력').select_option('time')
+        canvas.get_by_label('출력 선택 1').select_option('relay1')
+        canvas.get_by_role('button',name='+ 출력',exact=True).click()
+        canvas.get_by_label('출력 선택 2').select_option('relay2')
+        canvas.get_by_label('타이머 보내기 단자',exact=True).click()
+        canvas.get_by_label('출력 2 받기 단자',exact=True).click()
+        canvas.get_by_role('button',name='흐름 시험').click()
+        expect(canvas.get_by_role('status')).to_contain_text('켜기')
+        assert group_poll()==[]
+        canvas.get_by_role('button',name='흐름 저장').click()
+        expect(canvas).to_have_count(0)
+        assert rules()[0]['config']['condition']['mode']=='schedule'
+        assert command_history()==before_graph and group_poll()==[]
         browser.close()
 
 

@@ -1,14 +1,15 @@
+import { RuleCanvas } from './RuleCanvas'
 import * as React from 'react'
 import {useState} from 'react'
 
-type Output={channel:string,name:string,kind:string}
+export type Output={channel:string,name:string,kind:string}
 type Term={mode:'sensor',point_id:string,low:number,high:number,unit:string,on_high:boolean}
 type Condition=Term|{mode:'schedule',start:string,end:string,days?:number[]}
   |{mode:'compound',operator:'and'|'or',terms:Term[]}
-type Config={output:Output,additional?:Output[],condition:Condition,interval:number,hold?:number}
-type Rule={channel:string,version:string,enabled:boolean,message:string,actor:string,config:Config}
+type Config={layout?:{x:number,y:number}[],output:Output,additional?:Output[],condition:Condition,interval:number,hold?:number}
+export type Rule={channel:string,version:string,enabled:boolean,message:string,actor:string,config:Config}
 export type AutomationData={rules:Rule[],sensors:{point_id:string,name:string,unit:string}[]}
-type Prediction={target:boolean|null,wait:number,channels:string[]}
+export type Prediction={target:boolean|null,wait:number,channels:string[]}
 const days=['월','화','수','목','금','토','일']
 const outputs=(config:Config)=>[config.output,...config.additional||[]]
 const names=(config:Config)=>outputs(config).map(o=>o.name+' · '+o.channel).join(', ')
@@ -21,8 +22,10 @@ function description(c:Condition):string{
     ' · '+c.low+' '+c.unit+' 이하 '+(c.on_high?'끄기':'켜기')
 }
 
-export function Automation({data,busy,change,preview}:{data:AutomationData&{ready:boolean,outputs:Output[]},
-  busy:boolean,change:(suffix:string,body:unknown)=>Promise<void>,preview:(body:unknown)=>Promise<Prediction>}){
+export function Automation({data,busy,change,preview,saveGraph}:{data:AutomationData&{ready:boolean,outputs:Output[]},
+  saveGraph:(body:unknown,version?:string)=>Promise<void>,busy:boolean,change:(suffix:string,body:unknown)=>Promise<void>,preview:(body:unknown)=>Promise<Prediction>}){
+  const [editor,edit]=useState<Rule|null>()
+  const [notice,notify]=useState('')
   const [mode,setMode]=useState('sensor')
   const [count,setCount]=useState(1)
   const [primary,choose]=useState('')
@@ -61,12 +64,17 @@ export function Automation({data,busy,change,preview}:{data:AutomationData&{read
     void change('/rules/change',{action,version:r.version})
   }
   return <div className="autoRules">
+    {editor!==undefined&&<RuleCanvas data={data} existing={editor} preview={preview}
+      save={saveGraph} close={saved=>{edit(undefined);if(saved)notify('저장 완료 · 규칙을 활성화해야 작동합니다.')}}/>}
+    <button value="new" disabled={busy||!available.length} onClick={()=>{notify('');edit(null)}}>시각적 규칙 만들기</button>
+    {notice&&<div role="status">{notice}</div>}
     <h4>자동제어 규칙 · {data.rules.filter(r=>r.enabled).length}개 활성</h4>
     <div className="meta">수동 명령을 보내면 해당 그룹의 자동제어가 중지됩니다. 이미 전달한 명령과 장비 상태는 바뀌지 않습니다.</div>
     {data.rules.map(r=><div key={r.channel} className="autoRule">
       <div><b>{names(r.config)}</b>　{r.enabled?'활성':'비활성'}</div>
       <div>{description(r.config.condition)}</div>
       <div className="meta">지속 {r.config.hold||0}초 · 최소 간격 {r.config.interval}초 · {r.actor} · {r.message}</div>
+      <button disabled={busy} onClick={()=>{notify('');edit(r)}}>{r.enabled?'흐름 보기':'흐름 편집'}</button>
       <button disabled={busy||(!r.enabled&&!data.ready)} onClick={()=>act(r,r.enabled?'pause':'enable')}>
         {r.enabled?'규칙 중지':'규칙 활성화'}</button>
       {!r.enabled&&<button disabled={busy} onClick={()=>act(r,'delete')}>규칙 삭제</button>}
