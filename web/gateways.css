@@ -16,3 +16,9 @@
 .autoRule{margin:10px 0;padding:14px;background:white;border-radius:12px;line-height:1.6}
 .autoRules .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:10px}
 .autoRules .fields :is(select,input){display:block;margin-top:6px;max-width:100%;width:100%}
+.autoRules fieldset{min-width:0;border:none;margin:0;padding:0}
+.autoRules .term{border-block-start:1px solid #d7e3e5;margin:12px 0}
+.autoRules .choices{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.autoRules .choices input{width:auto;margin-right:6px;accent-color:#075e53}
+.autoRules .simulation{background:#edf7f4;border-radius:12px;padding:14px;margin:14px 0}
+.autoRules .simulation [role=status]{padding:10px 0;font-weight:700}

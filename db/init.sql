@@ -296,3 +296,8 @@ CREATE TABLE IF NOT EXISTS output_rules (
     PRIMARY KEY(site_id,gateway_id,channel),
     FOREIGN KEY(site_id,gateway_id) REFERENCES push_gateways(site_id,gateway_id)
 );
+
+ALTER TABLE output_rules ADD COLUMN IF NOT EXISTS additional_commands uuid[] NOT NULL DEFAULT '{}';
+ALTER TABLE output_rules ADD COLUMN IF NOT EXISTS pending_target boolean;
+ALTER TABLE output_rules ADD COLUMN IF NOT EXISTS pending_since timestamptz;
+ALTER TABLE output_rules ADD COLUMN IF NOT EXISTS evaluated_at timestamptz;

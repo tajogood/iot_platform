@@ -655,6 +655,82 @@ def check():
         assert device(scheduled['command_id']+'/result',dict(actual=scheduled['desired'])).status==200
         assert page.request.post(control,headers=admin_headers,data=order()).status==200
         assert not rules()[0]['enabled']
+        assert change_rule('delete',rules()[0]['version']).status==200
+        manual,=device().json()['commands']
+        assert device(manual['command_id']+'/result',dict(actual=True)).status==200
+        extra=dict(channel='relay2',name='보조 팬',kind='fan')
+        def group_poll():
+            return device(data=dict(outputs=[output,extra])).json()['commands']
+        for stage in ('testing','operating'):
+            sensor=next(r for r in page.request.get(sensors_url,headers=admin_headers).json()['points']
+                        if r['point_id']==unknown)
+            assert page.request.put(sensors_url+'/'+unknown,headers=admin_headers,data=dict(
+                revision=sensor['revision'],state=stage,verified=True,field_value=28,screen_value=28,
+                reason='복합 조건 모의 시험')).status==200
+        assert group_poll()==[]
+        def command_history():
+            return page.request.get(control,headers=admin_headers).json()['history']
+        before=command_history()
+        def simulate(rule,**inputs):
+            res=page.request.post(rule_url+'/preview',headers=admin_headers,data=dict(rule=rule,**inputs))
+            assert res.status==200
+            return res.json()
+        schedule['condition']['days']=[0]
+        assert simulate(schedule,weekday=1,minute='05:59')['target'] is True
+        assert simulate(schedule,weekday=1,minute='06:00')['target'] is False
+        assert simulate(schedule,weekday=1,minute='22:00')['target'] is False
+        compound=dict(output=output,additional=[extra],hold=2,interval=5,
+            condition=dict(mode='compound',operator='or',terms=[
+                dict(mode='sensor',point_id=p,low=27,high=30,on_high=True) for p in (pid,unknown)]))
+        assert simulate(compound,values={pid:31,unknown:26})['target'] is True
+        assert simulate(compound,values={pid:28,unknown:26})['target'] is None
+        compound['condition']['operator']='and'
+        assert simulate(compound,values={pid:31,unknown:26})['target'] is False
+        assert simulate(compound,values={pid:31,unknown:32},elapsed=1)['wait']==1
+        expect(box.locator('.autoRule')).to_have_count(0,timeout=10000)
+        box.get_by_text('자동제어 규칙 추가',exact=True).click()
+        box.get_by_label('제어 출력').select_option('relay1')
+        box.get_by_label('보조 팬 · relay2').check()
+        box.get_by_role('button',name='센서 조건 추가').click()
+        for i,point in enumerate((pid,unknown)):
+            box.locator(f'select[name=point{i}]').select_option(point)
+            box.locator(f'input[name=low{i}]').fill('27')
+            box.locator(f'input[name=high{i}]').fill('30')
+            box.locator(f'select[name=direction{i}]').select_option('high')
+            box.locator(f'input[name=value{i}]').fill('31')
+        box.locator('input[name=hold]').fill('2')
+        box.get_by_role('button',name='조건 시험').click()
+        expect(box.locator('.simulation [role=status]')).to_contain_text('2초 더 지속 시 켜기')
+        assert rules()==[] and command_history()==before
+        assert group_poll()==[]
+        box.get_by_role('button',name='규칙 저장').click()
+        expect(box.locator('.autoRule')).to_contain_text('보조 팬')
+        assert page.request.post(rule_url,headers=admin_headers,data={**schedule,'output':extra}).status==409
+        box.get_by_role('button',name='규칙 활성화').click()
+        expect(box.get_by_role('button',name='규칙 중지')).to_be_visible()
+        assert update_sensor(32)==200
+        def second(value):
+            packet=unknown_packet(unknown)
+            packet['readings'][0]['value']=value
+            assert send(new_token,packet)==200
+        second(31)
+        assert group_poll()==[]
+        page.wait_for_timeout(1100)
+        second(28)
+        assert group_poll()==[]
+        second(31)
+        assert group_poll()==[]
+        page.wait_for_timeout(1100)
+        assert group_poll()==[]
+        page.wait_for_timeout(1150)
+        batch=group_poll()
+        assert len(batch)==2 and {cmd['channel'] for cmd in batch}=={'relay1','relay2'}
+        for cmd in batch:
+            assert cmd['desired'] is True
+            assert device(cmd['command_id']+'/result',dict(actual=True)).status==200
+        assert group_poll()==[]
+        assert page.request.post(control,headers=admin_headers,data={**order(),**extra}).status==200
+        assert not rules()[0]['enabled']
         browser.close()
 
 
