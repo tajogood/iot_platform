@@ -492,6 +492,7 @@ def check():
             book.save(path)
             field.set_input_files(path)
             click('파일 검증')
+            expect(page.get_by_text('2개 검증 완료',exact=True)).to_be_visible()
             click('2개 등록 확정')
             expect(page.get_by_text('2개 등록 완료',exact=True)).to_be_visible()
             with page.expect_download() as keys:

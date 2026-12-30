@@ -43,8 +43,10 @@ export function Bulk({headers,refresh}:{headers:HeadersInit,refresh:()=>void}) {
     <p>예시를 참고해 ‘센서 등록’ 시트를 작성하세요. 최대 500개 · 2MB · 오류가 있으면 전체 등록을 보류합니다.</p>
     <div style={{display:'flex',flexWrap:'wrap',gap:10}}>
       <button disabled={busy} onClick={()=>submit('template')}>양식 다운로드</button>
-      <input type="file" aria-label="센서 엑셀 파일" accept=".xlsx" disabled={busy||hasKeys} style={{maxWidth:'100%'}}
-        onChange={e=>{choose(e.target.files?.[0]);setResult(undefined);setError('')}}/>
+      <button disabled={busy||hasKeys} onClick={()=>document.getElementById('bulk-file')?.click()}>엑셀 파일 선택</button>
+      <input hidden id="bulk-file" type="file" aria-label="센서 엑셀 파일" accept=".xlsx" disabled={busy||hasKeys} style={{display:'none'}}
+        onChange={e=>{choose(e.target.files?.[0]);e.target.value='';setResult(undefined);setError('')}}/>
+      {file&&<span style={{overflowWrap:'anywhere'}}>선택한 파일 · {file.name}</span>}
       <button disabled={busy||!file||hasKeys} onClick={()=>submit('check')}>파일 검증</button>
       {result&&!result.registered&&!result.errors.length&&
         <button disabled={busy} onClick={()=>submit('commit')}>{result.count}개 등록 확정</button>}
