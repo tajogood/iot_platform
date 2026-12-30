@@ -690,7 +690,7 @@ def check():
         expect(box.locator('.autoRule')).to_have_count(0,timeout=10000)
         box.get_by_text('자동제어 규칙 추가',exact=True).click()
         box.get_by_label('제어 출력').select_option('relay1')
-        box.get_by_label('보조 팬 · relay2').check()
+        box.get_by_role('checkbox',name='보조 팬 · relay2',exact=True).check()
         box.get_by_role('button',name='센서 조건 추가').click()
         for i,point in enumerate((pid,unknown)):
             box.locator(f'select[name=point{i}]').select_option(point)
