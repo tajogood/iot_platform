@@ -238,16 +238,25 @@ def check():
             click('시험 전환 실행')
             expect(page.get_by_text('설정 저장 완료')).to_be_visible()
         click('수신 모니터')
-        expect(page.get_by_text('구독 중',exact=True)).to_be_visible()
+        def wait_subscription(expected):
+            for _ in range(30):
+                status=page.evaluate('''async () => (await (await fetch('/api/v1/manage/sensors/monitor',
+                  {headers:{'X-Sensor-Console':'1'}})).json()).mqtt''')
+                if (topic in status['subscribed'])==expected:
+                    return
+                page.wait_for_timeout(500)
+            raise AssertionError(status['status']+' rejected='+str(topic in status['rejected']))
+        wait_subscription(True)
+        expect(page.get_by_text('구독 중',exact=True)).to_be_visible(timeout=15000)
         def samples():
             return page.evaluate("""async () => (await (await fetch('/api/v1/manage/sensors/monitor?point_id=farm.house4.env.temp',
                 {headers:{'X-Sensor-Console':'1'}})).json()).history""")
         assert samples()==[]
         publish('{"bad":1}')
-        expect(page.get_by_text('JSON 경로·값 확인',exact=False)).to_be_visible()
+        expect(page.get_by_text('JSON 경로·값 확인',exact=False)).to_be_visible(timeout=15000)
         publish('{"env":{"temp":21.8,"rh":63}}')
-        expect(page.locator('tr').filter(has_text='MQTT temp')).to_contain_text('21.8 degC')
-        expect(page.locator('tr').filter(has_text='MQTT rh')).to_contain_text('63 %')
+        expect(page.locator('tr').filter(has_text='MQTT temp')).to_contain_text('21.8 degC',timeout=15000)
+        expect(page.locator('tr').filter(has_text='MQTT rh')).to_contain_text('63 %',timeout=15000)
         assert len(samples())==1
         page.get_by_label('표시 범위').select_option('mqtt')
         shot('07-mqtt')
@@ -259,7 +268,8 @@ def check():
             click('사용 중지 실행')
             expect(page.get_by_text('설정 저장 완료')).to_be_visible()
         click('수신 모니터')
-        expect(page.get_by_text('미구독',exact=True)).to_be_visible()
+        wait_subscription(False)
+        expect(page.get_by_text('미구독',exact=True)).to_be_visible(timeout=15000)
         publish('{"env":{"temp":77,"rh":84}}')
         assert len(samples())==1
         browser.close()

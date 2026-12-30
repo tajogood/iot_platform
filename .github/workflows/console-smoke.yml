@@ -27,6 +27,9 @@ jobs:
           . ./.env
           set +a
           python tests/console_registration.py
+      - name: Diagnose isolated broker on failure
+        if: failure()
+        run: docker compose logs --tail=60 field-broker server
       - uses: actions/upload-artifact@v4
         if: always()
         with:
