@@ -1,3 +1,4 @@
+import * as React from 'react'
 import { useState } from 'react'
 
 type Result = {count:number, errors:string[], keys:Record<string,string>, registered:boolean}

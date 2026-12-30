@@ -14,6 +14,7 @@ def check():
             viewport={'width': 1480, 'height': 1000},
             locale='ko-KR', timezone_id='Asia/Seoul')
         page.set_default_timeout(25000)
+        page.on('pageerror', lambda error: print('Console error',error.name,str(error)[:150]))
 
         def shot(name):
             page.screenshot(path=f'screens/{name}.png', full_page=True,
