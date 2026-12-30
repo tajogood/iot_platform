@@ -29,7 +29,7 @@ export function Gateways(){
       headers['X-Admin-Key']=credentials.key
       headers['X-Actor']=credentials.actor
     }
-    const response=await fetch(path==='inventory'?'/api/v1/manage/inventory':base+path,{method,headers,body:JSON.stringify(body),cache:'no-store'})
+    const response=await fetch(path.startsWith('inventory')?'/api/v1/manage/'+path:base+path,{method,headers,body:JSON.stringify(body),cache:'no-store'})
     if([401,403].includes(response.status)){
       ask(true);setLayout(undefined);setRows([]);issue(undefined);edit(undefined)
       throw Error('관리자 계정으로 조회하세요.')
@@ -72,7 +72,14 @@ export function Gateways(){
   const visible=rows.filter(r=>nav.ids.has(r.gateway_id))
   return <div className="console alerts panel fleet">
     <div className={manual?'':'dtGrid'}>
-    {!manual&&nav.tree(n=>{select(n.gid||'');toggle('');edit(undefined)},busy)}
+    {!manual&&nav.tree(n=>{select(n.gid||'');toggle('');edit(undefined)},busy,async body=>{
+      lock(true);fail('')
+      try{
+        await api('inventory/placements','PUT',body)
+        select('');toggle('');edit(undefined)
+        await refresh()
+      }finally{lock(false)}
+    })}
     <div>
     {!manual&&<div className="dtPath">{nav.selected.path.join(' / ')||'전체 장비'} · {visible.length}대</div>}
     <div className="sensorHead"><b>게이트웨이 {rows.length}대 · 연결 {online}대</b>

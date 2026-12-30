@@ -17,3 +17,26 @@
 .dtPath{color:#245e95;font-size:14px;font-weight:600;margin-bottom:14px;line-height:1.7}
 .dtGrid .scroll{overflow:auto;max-width:100%}
 @media(max-width:940px){.dtGrid{grid-template-columns:minmax(0,1fr)}.dtNav{position:static;max-height:310px}}
+.dtGrid{grid-template-columns:clamp(315px,29vw,380px) minmax(0,1fr)}
+.dtNav .dtRow{grid-template-columns:18px minmax(0,1fr) 18px 23px}
+.dtNav .dtPick[data-movable=true]{cursor:grab}
+.dtNav .dtRow[data-checked=true]{box-shadow:inset 3px 0 #0f9686;background:#e1f5f2}
+.dtNav .dtRow.dtDrop{outline:2px solid #208bdf;background:#e4f3ff}
+.dtNav .dtRow input[type=checkbox]{width:15px;height:15px;margin:0;padding:0;accent-color:#077d72}
+.dtNav .dtPick .dtState{font-size:11px;font-weight:600;padding:2px 5px;border-radius:5px;white-space:nowrap;background:#e8edf4;color:#455871}
+.dtNav .dtState[data-level=ok]{color:#07634d;background:#d7f5e9}
+.dtNav .dtState[data-level=warn]{color:#a6331c;background:#ffe4d9}
+.dtActions,.dtTools{padding:8px;color:#456175;font-size:12px;background:#edf2f9;border-radius:9px;line-height:1.6}
+.dtActions{background:white;border:1px solid #c3d4e8;box-shadow:0 4px 12px #13294012}
+.dtNav button:hover{background:#dce8f5}
+.console .dtNav button.dtMove{background:#1468ad;color:white;padding:8px 12px}
+.dtNav button:disabled{opacity:.55}
+.dtNav .dtDialog{width:min(420px,88vw);max-height:85vh;overflow:auto;border:none;border-radius:16px;padding:24px;color:#1e3e59;font-size:15px}
+.dtDialog::backdrop{background:#102b4670}
+.dtDialog .dtList{max-height:28vh;overflow:auto;margin:15px 0}
+.dtList>div{padding:10px;background:#f2f6fb;border-bottom:1px solid white;font-size:13px;line-height:1.65}
+.dtDialog select{display:block;width:100%;padding:10px;margin-top:6px}
+@media(max-width:940px){.dtGrid{grid-template-columns:minmax(0,1fr)}.dtNav ul ul{margin-left:5px;padding-left:1px}}
+.dtNav .dtRow span{background:none;color:inherit;padding:0;border-radius:0;font:inherit}
+.dtPick[data-movable=true]{user-select:none}
+.dtPick[data-movable=true]:active{cursor:grabbing}

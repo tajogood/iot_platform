@@ -464,7 +464,13 @@ function Manage({ tab }: { tab: number }) {
       {treeOpen&&nav.tree(n=>{
         setEditing(false);showLimits(false);H(undefined);I('');M('')
         if(n.pid)void manage(data.points.find((r:Item)=>r.point_id===n.pid))
-      },busy)}
+      },busy,async body=>{
+        B(true);M('')
+        try{
+          await api('inventory/placements','PUT',body)
+          await load()
+        }finally{B(false)}
+      })}
       <div>
       {treeOpen&&<div className="dtPath">{nav.selected.path.join(' / ')||'전체 장비'} · 센서 {visible.length}개</div>}
       {tab === 6 && <div className="sensorHead">
