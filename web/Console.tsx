@@ -1,3 +1,4 @@
+import {Diagnostics} from './Diagnostics'
 import {useDevices} from './DeviceTree'
 import { Profiles } from './Profiles'
 import { Discovery, type Candidate } from './Discovery'
@@ -756,6 +757,7 @@ function Manage({ tab }: { tab: number }) {
       </div>}
       {data && tab === 6 && (
         <>
+          {editing&&sensor&&<Diagnostics channels={[{point_id:sensor.point_id,name:sensor.name}]} actor={manual?actor:undefined} adminKey={manual?key:undefined}/>}
           <Profiles api={api} refresh={()=>void run(load)}/>
           <Discovery api={api} disabled={busy||!!issued||editing} choose={item=>{
             selectCandidate(item)

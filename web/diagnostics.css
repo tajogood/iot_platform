@@ -1,0 +1,17 @@
+.diag{margin:16px 0;padding:16px;border:1px solid #d8e5ee;border-radius:14px;background:white;color:#173957;font-size:14px;min-width:0}
+.diagHead,.diagBar,.diagTabs{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.diagHead{justify-content:space-between;font-size:17px}
+.console .diagHead label{margin:0;max-width:100%}
+.diagHead select{max-width:100%;padding:7px;border:1px solid #ccdae4;border-radius:7px}
+.diag small{color:#516a80;line-height:1.6}
+.diagBar{margin:8px 0}
+.diagBar small{margin-right:auto}
+.diagStats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin:12px 0}
+.diagStats div{padding:13px;background:#f1f7fb;border-radius:9px;color:#516a80;font-size:12px}
+.diagStats b{display:block;margin-top:7px;color:#144b6d;font-size:18px}
+.console .diag button{font-size:13px;padding:8px;margin:0}
+.console .diag .diagTest,.console .diagTabs button[aria-pressed=true]{background:#1368aa;color:white}
+.diagTabs{border-bottom:1px solid #dae5ed;padding-bottom:8px}
+.diagLog{max-height:280px;overflow:auto;line-height:1.6}
+.diagLog>div{padding:10px 0;border-bottom:1px solid #e2ebf2;color:#516a80;font-size:13px}
+.diagLog b{display:block;color:#193c5b}

@@ -86,3 +86,48 @@ def monitor(response:Response,point_id:str|None=None):
             WHERE site_id=%s ORDER BY last_at DESC LIMIT 100""",(SITE,)).fetchall()
     from server.external_mqtt import subscriber
     return dict(nodes=nodes,mqtt=subscriber.describe(),now=now,points=rows,history=history,errors=errors,selected=point_id)
+
+
+@manage.get("/sensors/diagnostics")
+def diagnostics(response: Response, point_id: str | None = None, gateway_id: str | None = None):
+    """One device at a time. Exclude payloads, keys and arbitrary event details."""
+    from transport import GATEWAY
+    response.headers["Cache-Control"] = "no-store"
+    if not (point_id or gateway_id):
+        raise HTTPException(422, "장비를 선택하세요")
+    with connect() as db:
+        point = None
+        if point_id:
+            point = db.execute("""SELECT point_id,name,state,source,spec FROM points
+                WHERE site_id=%s AND point_id=%s""", (SITE, point_id)).fetchone()
+            if not point or (gateway_id and point["spec"].get("gateway_id", GATEWAY) != gateway_id):
+                raise HTTPException(404, "센서 연결 정보를 새로고침하세요")
+        if gateway_id and gateway_id != GATEWAY:
+            if not db.execute("SELECT 1 FROM push_gateways WHERE site_id=%s AND gateway_id=%s",
+                              (SITE, gateway_id)).fetchone():
+                raise HTTPException(404, "게이트웨이를 찾을 수 없습니다")
+        gid = gateway_id or point["spec"].get("gateway_id", GATEWAY)
+        history = []
+        if point:
+            history = db.execute("""SELECT ts,received_at,value,quality FROM readings
+                WHERE site_id=%s AND point_id=%s ORDER BY ts DESC LIMIT 60""",
+                (SITE, point_id)).fetchall()
+        sender = point_id if gid == "_direct" else gid
+        channels = ["direct"] if gid == "_direct" else ["gateway", "heartbeat"]
+        errors = db.execute("""SELECT sender,channel,code,attempts,last_at FROM push_rejections
+            WHERE site_id=%s AND sender=%s AND channel=ANY(%s) ORDER BY last_at DESC LIMIT 20""",
+            (SITE, sender, channels)).fetchall()
+        ids = ([point_id] if point_id else []) + ([gateway_id] if gateway_id else [])
+        alerts = db.execute("""SELECT target,title,opened_at,recovered_at FROM alerts
+            WHERE site_id=%s AND target=ANY(%s) ORDER BY opened_at DESC LIMIT 30""",
+            (SITE, ids)).fetchall()
+        keys = ([point_id] if point_id else []) + (["gateway:"+gateway_id] if gateway_id else [])
+        events = db.execute("""SELECT point_id,actor,kind,happened_at FROM device_history
+            WHERE site_id=%s AND point_id=ANY(%s) ORDER BY id DESC LIMIT 30""",
+            (SITE, keys)).fetchall()
+    broker_error = None
+    if gid == "_mqtt":
+        from server.external_mqtt import subscriber
+        broker_error = subscriber.describe()["errors"].get(point["spec"].get("topic"))
+    return dict(point=point, history=history, errors=errors, alerts=alerts, events=events,
+                broker_error=broker_error, now=datetime.now(timezone.utc))

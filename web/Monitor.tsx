@@ -22,7 +22,7 @@ const hints:Record<number,string>={
   422:'JSON 경로, 값 형식, 측정 시각과 메시지 ID를 확인하세요.',
 }
 
-function Trend({rows,unit}:{rows:Reading[],unit:string}){
+export function Trend({rows,unit}:{rows:Reading[],unit:string}){
   const ref=React.useRef<HTMLDivElement>(null)
   useEffect(()=>{
     const chart=echarts.init(ref.current!)

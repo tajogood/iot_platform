@@ -1,3 +1,4 @@
+import {Diagnostics} from './Diagnostics'
 import {useDevices} from './DeviceTree'
 import { Controls } from './Controls'
 import * as React from 'react'
@@ -122,6 +123,7 @@ export function Gateways(){
       </>}
       {control===r.gateway_id&&<Controls gid={r.gateway_id} api={api}/>}
       {selected===r.gateway_id&&<>
+        <Diagnostics gid={r.gateway_id} channels={r.points} actor={credentials?.actor} adminKey={credentials?.key}/>
         <code>{r.protocol==='MQTT'?'sites/demo/gateways/gw-01/readings':'POST /api/v1/gateways/'+r.gateway_id+'/readings'}</code>
         {!!r.points.length&&<div className="scroll"><table><thead><tr><th>센서</th><th>상태</th><th>최근 값</th><th>품질</th><th>측정 시각</th></tr></thead>
           <tbody>{r.points.map(p=><tr key={p.point_id}><td>{p.name}<br/>{p.point_id}</td><td>{states[p.state]}</td>
