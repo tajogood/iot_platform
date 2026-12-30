@@ -1,3 +1,4 @@
+import {useDevices} from './DeviceTree'
 import { Controls } from './Controls'
 import * as React from 'react'
 import {useState,useEffect} from 'react'
@@ -16,7 +17,8 @@ export function Gateways(){
   const [issued,issue]=useState<{id:string,token:string}>()
   const [error,fail]=useState('')
   const [busy,lock]=useState(false)
-  const [filter,search]=useState('')
+  const [layout,setLayout]=useState<Parameters<typeof useDevices>[0]>()
+  const nav=useDevices(layout,rows,undefined)
   const [credentials,setCredentials]=useState<{actor:string,key:string}>()
   const [manual,ask]=useState(false)
   const [selected,select]=useState('')
@@ -27,9 +29,9 @@ export function Gateways(){
       headers['X-Admin-Key']=credentials.key
       headers['X-Actor']=credentials.actor
     }
-    const response=await fetch(base+path,{method,headers,body:JSON.stringify(body),cache:'no-store'})
+    const response=await fetch(path==='inventory'?'/api/v1/manage/inventory':base+path,{method,headers,body:JSON.stringify(body),cache:'no-store'})
     if([401,403].includes(response.status)){
-      ask(true);setRows([]);issue(undefined);edit(undefined)
+      ask(true);setLayout(undefined);setRows([]);issue(undefined);edit(undefined)
       throw Error('관리자 계정으로 조회하세요.')
     }
     if(!response.ok){
@@ -42,8 +44,8 @@ export function Gateways(){
   async function refresh(){
     const seq=++generation.current
     try{
-      const result=await api()
-      if(seq===generation.current){setRows(result);ask(false)}
+      const [result,places]=await Promise.all([api(),api('inventory').catch(()=>undefined)])
+      if(seq===generation.current){setRows(result);setLayout(places);ask(false)}
     }catch(e){if(seq===generation.current)fail((e as Error).message)}
   }
   useEffect(()=>{
@@ -63,15 +65,19 @@ export function Gateways(){
         ...(row?{revision:row.revision,action}:{gateway_id:id})
       })
       if(result.token)issue({id,token:result.token})
-      edit(undefined);select(id);search('');await refresh()
+      edit(undefined);select(id);if(!row)nav.reset();await refresh()
     }catch(e){fail((e as Error).message)}finally{lock(false)}
   }
   const online=rows.filter(r=>r.status==='연결됨').length
-  const visible=rows.filter(r=>[r.name,r.gateway_id,r.location,r.status].join(' ').toLowerCase().includes(filter.toLowerCase()))
+  const visible=rows.filter(r=>nav.ids.has(r.gateway_id))
   return <div className="console alerts panel fleet">
+    <div className={manual?'':'dtGrid'}>
+    {!manual&&nav.tree(n=>{select(n.gid||'');toggle('');edit(undefined)},busy)}
+    <div>
+    {!manual&&<div className="dtPath">{nav.selected.path.join(' / ')||'전체 장비'} · {visible.length}대</div>}
     <div className="sensorHead"><b>게이트웨이 {rows.length}대 · 연결 {online}대</b>
       <button onClick={()=>{fail('');void refresh()}}>새로고침</button>
-      <button value="new" disabled={busy||manual||!!issued} onClick={()=>{edit(null);fail('')}}>+ 게이트웨이 등록</button>
+      <button value="new" disabled={busy||manual||!!issued} onClick={()=>{nav.reset();edit(null);fail('')}}>+ 게이트웨이 등록</button>
     </div>
     {manual&&<form onSubmit={e=>{e.preventDefault();fail('')
       const d=new FormData(e.currentTarget)
@@ -96,7 +102,7 @@ export function Gateways(){
       <button type="button" onClick={()=>edit(undefined)}>취소</button>
     </form>}
     <div className="sensorGuide">15초마다 갱신 · 센서 관리에서 HTTP PUSH를 선택하고 장비에 센서를 연결하세요.</div>
-    <input type="search" aria-label="게이트웨이 검색" placeholder="장비명, ID, 위치, 상태 검색" value={filter} onChange={e=>search(e.target.value)}/>
+    {!manual&&!visible.length&&<p>해당 위치 또는 검색 조건에 맞는 게이트웨이가 없습니다.</p>}
     {visible.map(r=><div className="gateway" key={r.gateway_id}>
       <div className="sensorHead"><b>{r.name} · {r.gateway_id}</b><span className={r.status==='연결됨'?'online':''}>{r.status}</span></div>
       <div className="meta">{r.protocol}　{r.location||'위치 미지정'}　·　마지막 수신 {date(r.last_seen)}　·　지연 기준 {r.timeout_s}초</div>
@@ -115,5 +121,6 @@ export function Gateways(){
           <td>{p.value==null?'—':p.value+' '+p.unit}</td><td>{p.quality||'—'}</td><td>{date(p.ts)}</td></tr>)}</tbody></table></div>}
       </>}
     </div>)}
+    </div></div>
   </div>
 }

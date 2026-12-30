@@ -1,0 +1,19 @@
+.dtGrid{display:grid;grid-template-columns:clamp(250px,24vw,310px) minmax(0,1fr);gap:20px;align-items:start}
+.dtGrid>div{min-width:0}
+.dtNav{background:#f7fafc;border:1px solid #dce6ef;border-radius:14px;padding:12px;max-height:76vh;overflow:auto;position:sticky;top:14px;color:#29435b}
+.dtNav .dtTop,.dtNav .dtPick{display:flex;align-items:center;justify-content:space-between}
+.dtNav ul{list-style:none;padding:0;margin:6px 0}
+.dtNav ul ul{margin:0 0 0 10px;border-left:1px solid #d4e0e9;padding-left:3px}
+.console .dtNav input[type=search]{width:100%;min-width:0;box-sizing:border-box;margin:6px 0 10px;border:1px solid #cedce7;border-radius:8px;padding:10px;background:white}
+.dtRow{display:grid;grid-template-columns:19px 1fr;align-items:center;border-radius:7px;margin:2px 0}
+.dtRow:hover{background:#edf3fa}
+.dtRow[data-active=true]{background:#d9ecff;box-shadow:inset 3px 0 #1671cb}
+.console .dtNav button{margin:0;padding:7px 4px;font-size:13px;color:#315374;background:transparent;border:0;line-height:1.45;box-shadow:none}
+.console .dtNav .dtPick{text-align:left;gap:6px;justify-content:flex-start;font-size:14px}
+.dtPick span{flex:1;min-width:0}
+.dtPick svg{color:#3273ab;flex:none}
+.dtPick small{display:block;font-size:11px;color:#506d85}
+.dtPick em{font:12px sans-serif;color:#486c8b;padding-right:4px}
+.dtPath{color:#245e95;font-size:14px;font-weight:600;margin-bottom:14px;line-height:1.7}
+.dtGrid .scroll{overflow:auto;max-width:100%}
+@media(max-width:940px){.dtGrid{grid-template-columns:minmax(0,1fr)}.dtNav{position:static;max-height:310px}}

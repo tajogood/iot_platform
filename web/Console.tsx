@@ -1,3 +1,4 @@
+import {useDevices} from './DeviceTree'
 import { Profiles } from './Profiles'
 import { Discovery, type Candidate } from './Discovery'
 import { Bulk } from './Bulk'
@@ -297,6 +298,8 @@ function Manage({ tab }: { tab: number }) {
       B(false)
     }
   }
+  const nav=useDevices(data?.layout,data?.gateways||[],data?.points||[])
+  const gateway=data?.gateways?.find((g:Item)=>g.gateway_id===nav.selected.gid&&g.enabled&&g.protocol!=='MQTT')
   async function load() {
     const result =
       tab === 9
@@ -310,6 +313,11 @@ function Manage({ tab }: { tab: number }) {
                   ? 'operators'
                   : 'reports/' + kind + params,
           )
+    if(tab===6){
+      const headers:Record<string,string>=manual?{'X-Actor':actor,'X-Admin-Key':key}:{'X-Sensor-Console':'1'}
+      result.layout=await fetch('/api/v1/manage/inventory',{headers,cache:'no-store',signal:AbortSignal.timeout(10000)})
+        .then(r=>r.ok?r.json():undefined).catch(()=>undefined)
+    }
     D(result)
     if (tab === 6) {
       setEditing(false)
@@ -393,6 +401,7 @@ function Manage({ tab }: { tab: number }) {
         })
     }
     await load()
+    if(!sensor)nav.reset()
     M('설정 저장 완료')
   }
   const direct = sensor?sensor.spec.gateway_id==='_direct':source==='direct'
@@ -436,10 +445,30 @@ function Manage({ tab }: { tab: number }) {
       />
     </label>
   )
+  function manage(r:Item){
+    return run(async () => {
+                    const h = await api('sensors/' + r.point_id + '/history')
+                    I(r.point_id)
+                    showLimits(false)
+                    H(h)
+                    setEditing(true)
+                    M('')
+                    U(r.source==='push'?(r.state==='maintenance'?'resume':r.state==='testing'?'operating':r.state==='operating'?'maintenance':'testing'):'probe')
+                  })
+  }
+  const visible:Item[]=(data?.points||[]).filter((r:Item)=>nav.ids.has(r.point_id))
+  const treeOpen=tab===6&&!!data
   return (
     <div className="panel alerts console">
+      <div className={treeOpen?'dtGrid':undefined}>
+      {treeOpen&&nav.tree(n=>{
+        setEditing(false);showLimits(false);H(undefined);I('');M('')
+        if(n.pid)void manage(data.points.find((r:Item)=>r.point_id===n.pid))
+      },busy)}
+      <div>
+      {treeOpen&&<div className="dtPath">{nav.selected.path.join(' / ')||'전체 장비'} · 센서 {visible.length}개</div>}
       {tab === 6 && <div className="sensorHead">
-        <b>센서 목록 {data && '· ' + data.points.length + '개'}</b>
+        <b>센서 목록 {data && '· ' + visible.length + '개'}</b>
         {!manual && <button disabled={busy} onClick={() => run(load)}>새로고침</button>}
         <button disabled={busy||!data} onClick={()=>{
           setEditing(false);H(undefined);M('');showLimits(true)
@@ -450,8 +479,8 @@ function Manage({ tab }: { tab: number }) {
           M('')
           showLimits(false)
           selectCandidate(undefined)
-          F('modbus')
-          U('probe')
+          F(gateway?'push':'modbus')
+          U(gateway?'register':'probe')
           setEditing(true)
         }}>+ 센서 등록</button>
       </div>}
@@ -773,9 +802,9 @@ function Manage({ tab }: { tab: number }) {
                   </select>
                 </label>
                 {mqtt && <label>MQTT 토픽<input name="topic" defaultValue={candidate?.topic} required maxLength={256} placeholder={data.mqtt.prefix+'house1/env'}/></label>}
-                {direct || mqtt ? <label>JSON 측정값 경로<input name="value_path" required defaultValue={candidate?.path||"value"} maxLength={120}/></label> : push ? <label>게이트웨이<select name="gateway" defaultValue={candidate?.gateway} required>
+                {direct || mqtt ? <label>JSON 측정값 경로<input name="value_path" required defaultValue={candidate?.path||"value"} maxLength={120}/></label> : push ? <label>게이트웨이<select name="gateway" defaultValue={candidate?.gateway||gateway?.gateway_id} required>
                   <option value="">장비 선택</option>
-                  {data.gateways.filter((g:Item)=>g.enabled).map((g:Item)=><option key={g.gateway_id} value={g.gateway_id}>{g.name} · {g.gateway_id}</option>)}
+                  {data.gateways.filter((g:Item)=>g.enabled&&g.protocol!=='MQTT').map((g:Item)=><option key={g.gateway_id} value={g.gateway_id}>{g.name} · {g.gateway_id}</option>)}
                 </select></label>:input('주소', 'address', 'number', '10')}
                 {input('단위', 'unit', 'text', candidate?'':'degC')}
                 {input('주기 (초)', 'period', 'number', '60')}
@@ -854,9 +883,10 @@ function Manage({ tab }: { tab: number }) {
                 : '적용 대기'}{' '}
             · 버전 {data.revision}
           </p>
+          {!visible.length&&<p>해당 위치 또는 검색 조건에 맞는 센서가 없습니다.</p>}
           <Table
             cols={['센서', '상태', '수집 방식', '최근 값', '수신 시각', '주기', '알림 기준', '점검 종료', '설정']}
-            rows={data.points.map((r: Item) => [
+            rows={visible.map((r: Item) => [
               r.name,
               states[r.state],
               r.spec.gateway_id==='_mqtt'?'MQTT · '+r.spec.topic:r.spec.gateway_id==='_direct'?'센서 직접 PUSH':r.spec.source==='push'?r.spec.gateway_id+' · HTTP PUSH':'gw-01 · '+r.spec.source+' 폴링',
@@ -868,15 +898,7 @@ function Manage({ tab }: { tab: number }) {
               when(r.maintenance_until),
               <button
                 onClick={() =>
-                  run(async () => {
-                    const h = await api('sensors/' + r.point_id + '/history')
-                    I(r.point_id)
-                    showLimits(false)
-                    H(h)
-                    setEditing(true)
-                    M('')
-                    U(r.source==='push'?(r.state==='maintenance'?'resume':r.state==='testing'?'operating':r.state==='operating'?'maintenance':'testing'):'probe')
-                  })
+                  manage(r)
                 }
               >
                 관리 · {r.name}
@@ -892,6 +914,7 @@ function Manage({ tab }: { tab: number }) {
         </>
       )}
       {(!data || tab !== 6) && <p role="status">{busy ? '처리 중…' : message}</p>}
+      </div></div>
     </div>
   )
 }
