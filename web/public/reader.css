@@ -1,0 +1,32 @@
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:#f3f6fa;color:#192e47;font:16px system-ui,sans-serif;letter-spacing:-.03em}
+header,.row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header{background:#11283f;color:#cbdbe6;padding:16px max(5%,(100% - 1120px)/2);font-size:14px}
+header b{font-size:20px;letter-spacing:1px;color:white}em{color:#58dfbe;font-style:normal}
+header button,.row button{margin-left:auto}
+main{width:min(90%,1120px);margin:32px auto}
+form,section,#cards button{background:white;border:1px solid #dbe4ec;border-radius:18px;padding:24px}
+form{max-width:425px;margin:9vh auto 0;padding:32px}
+button,input,select{border:1px solid #cddce3;border-radius:9px;color:inherit;font:inherit;min-width:0;background:white;padding:12px}
+button{cursor:pointer;border:0;background:#087668;color:white;font-weight:600;font-size:14px}
+button:disabled{opacity:.65}
+label{display:block;margin:18px 0;font-size:14px}
+input,select,form button{display:block;width:100%;margin-top:6px}
+h1{font-size:26px;margin:6px 0;overflow-wrap:anywhere}h2{font-size:19px}
+p,small{color:#51697e;font-size:14px}small{color:#09766a;font-weight:600}
+#error{color:#b13729;text-align:center}
+.filters,#cards{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr))}
+.filters label{margin:4px 0}
+#cards button{color:#192e47;text-align:left;font-size:17px;overflow-wrap:anywhere}
+#cards button:hover,#cards button[aria-pressed=true]{border-color:#087668;box-shadow:0 0 0 1px #087668}
+#cards strong{font-size:26px;display:block;margin:15px 0}
+#cards small{display:block;margin-bottom:8px}
+#cards span{display:block;color:#546779;font-size:13px;font-weight:400}
+#cards .warn{color:#b44e13}
+section{margin-top:20px;overflow-wrap:anywhere}
+.scroll{overflow:auto;max-height:400px}
+table{width:100%;border-collapse:collapse;text-align:left;font-size:14px;white-space:nowrap}
+th,td{padding:12px;border-bottom:1px solid #e0e9ee}
+th{position:sticky;top:0;background:#eff6f6}
+@media(max-width:540px){form,section{padding:18px}.filters{gap:4px}header{gap:8px}}

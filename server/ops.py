@@ -160,7 +160,7 @@ def login(header,audit):
 
 async def protect(request,call_next):
     path=request.url.path
-    if os.getenv("CONSOLE_LOGIN")=="yes" and path!="/healthz" and not path.startswith("/api/v1/"):
+    if os.getenv("CONSOLE_LOGIN")=="yes" and path not in ("/healthz","/customer","/reader.js","/reader.css") and not path.startswith("/api/v1/"):
         if not await asyncio.to_thread(login,request.headers.get("authorization",""),path=="/"):
             return Response(status_code=401,headers={"WWW-Authenticate":'Basic realm="IoT console"'})
     response=await call_next(request)

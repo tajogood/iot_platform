@@ -254,3 +254,17 @@ CREATE TABLE IF NOT EXISTS inventory_assignments (
     PRIMARY KEY(site_id,asset),
     FOREIGN KEY(site_id,zone_id) REFERENCES inventory_nodes(site_id,id)
 );
+
+-- Historical readings before assignment are private to the operator.
+ALTER TABLE inventory_assignments ADD COLUMN IF NOT EXISTS visible_from timestamptz;
+UPDATE inventory_assignments SET visible_from=statement_timestamp() WHERE visible_from IS NULL;
+ALTER TABLE inventory_assignments ALTER COLUMN visible_from SET DEFAULT clock_timestamp();
+ALTER TABLE inventory_assignments ALTER COLUMN visible_from SET NOT NULL;
+
+CREATE TABLE IF NOT EXISTS customer_readers (
+    site_id text NOT NULL, username text NOT NULL, customer_id bigint NOT NULL,
+    digest text, revision bigint NOT NULL DEFAULT 1,
+    updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY(site_id,username),
+    FOREIGN KEY(site_id,customer_id) REFERENCES inventory_nodes(site_id,id)
+);

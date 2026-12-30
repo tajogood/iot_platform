@@ -381,6 +381,68 @@ def check():
         click('1동 온도')
         expect(page.get_by_label('최근 측정 추이')).to_be_visible()
         expect(page.locator('.monitor table').filter(has_text='원본값').last).to_contain_text('22.7 degC')
+        click('사업장 관리')
+        def issue(company,username):
+            page.locator('.tree button').filter(has_text=company).click()
+            page.locator('.readerBox summary').click()
+            page.get_by_label('고객 계정 ID',exact=True).fill(username)
+            click('고객 계정 발급')
+            result=page.locator('.customerKey code').inner_text()
+            click('접속 키 확인 완료')
+            return result
+        key_a=issue('고객 A','reader-a')
+        key_b=issue('고객 B','reader-b')
+        portal=browser.new_page(viewport={'width':390,'height':850})
+        origin='http://127.0.0.1:8000'
+        portal.goto(origin+'/customer')
+        def read(username,secret,point=None):
+            endpoint=origin+'/api/v1/customer/overview'
+            if point:
+                endpoint+='?point_id='+point
+            return portal.request.get(endpoint,headers={'X-Customer-ID':username,'X-Customer-Key':secret})
+        assert read('reader-a',key_a,pid).status==404
+        assert read('reader-b',key_b,direct_id).status==404
+        assert read('reader-b',key_a).status==401
+        assert read('reader-b',key_b,pid).json()['history']==[]
+        assert read('reader-a',key_a,direct_id).json()['points'][0]['value'] is None
+        assert portal.request.get(origin+'/local/points').status==401
+        assert portal.request.get(origin+'/api/v1/manage/sensors',headers={
+            'X-Actor':'reader-b','X-Admin-Key':key_b}).status==403
+        url=url.replace('gw-03','gw-02')
+        def update_sensor(value):
+            return send(new_token,dict(message_id=str(uuid4()),readings=[dict(
+                point_id=pid,ts=datetime.now(timezone.utc).isoformat(),value=value,quality='good')]))
+        assert update_sensor(24.1)==200
+        portal.get_by_label('고객 계정 ID').fill('reader-b')
+        portal.get_by_label('접속 키').fill(key_b)
+        portal.get_by_role('button',name='로그인').click()
+        expect(portal.locator('#customer')).to_have_text('고객 B')
+        expect(portal.locator('#cards button')).to_have_count(1)
+        portal.locator('#cards button').click()
+        expect(portal.locator('#history tr')).to_have_count(1)
+        expect(portal.locator('#history')).to_contain_text('24.1')
+        assert portal.evaluate('document.documentElement.scrollWidth<=innerWidth')
+        portal.screenshot(path='screens/10-customer.png',full_page=True)
+        click('접속 키 재발급')
+        rotated=page.locator('.customerKey code').inner_text()
+        click('접속 키 확인 완료')
+        assert read('reader-b',key_b).status==401
+        assert read('reader-b',rotated,pid).status==200
+        portal.get_by_role('button',name='새로고침').click()
+        expect(portal.locator('#login')).to_be_visible()
+        expect(portal.locator('#cards button')).to_have_count(0)
+        page.get_by_label('gateway:gw-02',exact=True).check()
+        page.get_by_label('배치할 구역').select_option(label=first)
+        click('선택 장비 배치')
+        expect(page.get_by_text('1대 배치 변경 완료')).to_be_visible()
+        assert read('reader-b',rotated,pid).status==404
+        assert read('reader-a',key_a,pid).json()['history']==[]
+        assert update_sensor(26.5)==200
+        assert [r['value'] for r in read('reader-a',key_a,pid).json()['history']]==[26.5]
+        click('계정 폐기')
+        expect(page.get_by_text('폐기됨',exact=True)).to_be_visible()
+        assert read('reader-b',rotated).status==401
+        portal.close()
         browser.close()
 
 

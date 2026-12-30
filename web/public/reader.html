@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ko"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LARIX IoT · 고객 포털</title>
+<link rel="stylesheet" href="/reader.css"><script src="/reader.js" defer></script>
+</head><body>
+<header><b>LARIX <em>IoT</em></b> 고객 포털<button id="logout" hidden>로그아웃</button></header>
+<main>
+<form id="login" method="post">
+<small>사업장 모니터링</small>
+<h1>고객 로그인</h1>
+<p>관리자에게 발급받은 계정으로 접속하세요.</p>
+<label>고객 계정 ID<input name="username" autocomplete="username" required maxlength="40"></label>
+<label>접속 키<input name="secret" type="password" autocomplete="off" required></label>
+<button>로그인</button>
+</form>
+<p id="error" role="alert"></p>
+<div id="dashboard" hidden>
+<div class="row"><h1 id="customer"></h1><button id="reload">새로고침</button></div>
+<p id="stamp"></p>
+<div class="filters"><label>사업장<select id="facility"></select></label>
+<label>구역<select id="zone"></select></label></div>
+<h2 id="total"></h2>
+<div id="cards"></div>
+<section id="detail" hidden>
+<div class="row"><h2 id="heading"></h2><button id="close">닫기</button></div>
+<p id="since"></p>
+<div class="scroll"><table><thead><tr><th>측정 시각</th><th>측정값</th><th>품질</th><th>서버 수신 시각</th></tr></thead><tbody id="history"></tbody></table></div>
+</section>
+</div></main></body></html>

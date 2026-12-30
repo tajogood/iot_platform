@@ -72,7 +72,9 @@ def inventory():
         nodes,placements=layout(db)
         history=db.execute("""SELECT actor,kind,detail,happened_at FROM device_history
             WHERE site_id=%s AND point_id='@inventory' ORDER BY id DESC LIMIT 30""",(SITE,)).fetchall()
-        return dict(nodes=nodes,assets=list(assets(db,placements).values()),history=history)
+        readers=db.execute("""SELECT username,customer_id,revision,digest IS NOT NULL AS active
+            FROM customer_readers WHERE site_id=%s ORDER BY username""",(SITE,)).fetchall()
+        return dict(readers=readers,nodes=nodes,assets=list(assets(db,placements).values()),history=history)
 
 
 def lock(db):
@@ -122,6 +124,7 @@ def move(item:Move,actor=Depends(admin)):
     with connect() as db:
         lock(db)
         nodes,placements=layout(db)
+        owners={n["id"]:n["ancestors"][0] for n in nodes if n["depth"]==3}
         zones={n["id"]:n["path"] for n in nodes if n["depth"]==3}
         if item.zone_id is not None and item.zone_id not in zones:
             raise HTTPException(422,"장비는 구역에만 배치할 수 있습니다")
@@ -137,7 +140,9 @@ def move(item:Move,actor=Depends(admin)):
                 continue
             db.execute("""INSERT INTO inventory_assignments(site_id,asset,zone_id) VALUES(%s,%s,%s)
                 ON CONFLICT(site_id,asset) DO UPDATE SET zone_id=excluded.zone_id,
-                revision=inventory_assignments.revision+1""",(SITE,a.key,item.zone_id))
+                revision=inventory_assignments.revision+1,
+                visible_from=CASE WHEN %s THEN inventory_assignments.visible_from ELSE clock_timestamp() END""",
+                (SITE,a.key,item.zone_id,owners.get(current["zone_id"])==owners.get(item.zone_id)))
             log(db,"@inventory",actor,"장비 배치",dict(key=a.key,name=current["name"],
                 origin=zones.get(current["zone_id"],"미배정"),destination=zones.get(item.zone_id,"미배정")))
             moved+=1

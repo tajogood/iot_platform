@@ -13,3 +13,8 @@
 .inventory [role=alert]{color:#943407}
 .inventory [role=status]{color:#08695e}
 @media(max-width:860px){.inventoryLayout{grid-template-columns:minmax(0,1fr)}.inventory .tree{max-height:280px}}
+.inventory .customerKey{overflow-wrap:anywhere;background:#e7f7f0;margin-bottom:12px}
+.inventory .customerKey code{user-select:all}
+.inventory .readerBox{border:1px solid #d9e5e5;padding:14px;margin:12px 0;border-radius:12px}
+.inventory>.sensorGuide{margin:10px 0 16px}
+.inventory .readerBox summary{font-weight:650}
