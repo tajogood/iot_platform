@@ -9,7 +9,7 @@ from server.direct import direct
 from server.external_mqtt import subscriber
 from server.monitor import capture
 from server.customers import customers
-from server import alerts, rules, reports, advice, ops, spreadsheets, discovery, controls, automation, boards
+from server import alerts, rules, reports, advice, ops, spreadsheets, discovery, controls, automation, boards, profiles
 from server.history import router, require_key
 from server.rollups import worker
 from fastapi.staticfiles import StaticFiles
@@ -100,6 +100,7 @@ app.include_router(manage)
 app.include_router(customers)
 app.include_router(inbound)
 app.include_router(direct)
+app.include_router(profiles.devices)
 app.include_router(views, prefix="/api/v1", dependencies=[Depends(require_key)])
 app.include_router(router, prefix="/api/v1", dependencies=[Depends(require_key)])
 # Local console is only exposed via the loopback-bound demo service.

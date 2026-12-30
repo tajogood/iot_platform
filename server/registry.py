@@ -316,8 +316,8 @@ def change(pid:str,change:Change,actor=Depends(admin)):
             raise HTTPException(422,"포인트 ID와 단위는 유지하고 기기 번호는 교체 API를 사용하세요")
         if spec.gateway_id != current["spec"].get("gateway_id","gw-01"):
             raise HTTPException(422,"게이트웨이 변경 시 새 센서를 등록하세요")
-        mapping=("source","address","scale")
-        if any(getattr(spec,k)!=current["spec"][k] for k in mapping) and state not in ("registered","testing"):
+        mapping=("source","address","scale","conversion","value_path","topic")
+        if any(spec.model_dump()[k]!=current["spec"].get(k) for k in mapping) and state not in ("registered","testing"):
             raise HTTPException(422,"통신 설정 변경 시 시험 상태가 필요합니다")
         if state=="operating" and prev!=state:
             if not change.verified or change.field_value is None or change.screen_value is None:

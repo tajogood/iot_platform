@@ -18,7 +18,24 @@ class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False, str_strip_whitespace=True)
 
 
+class Conversion(Strict):
+    factor: float = Field(default=1,ge=-1000000,le=1000000)
+    offset: float = Field(default=0,ge=-1e12,le=1e12)
+    operation: Literal["value","add","subtract","multiply","divide"] = "value"
+    operand: str = Field(default="",max_length=120)
+
+    @model_validator(mode="after")
+    def check(self):
+        import re
+        if self.factor==0 or (self.operation=="value")!= (not self.operand):
+            raise ValueError("배율과 두 번째 경로를 확인하세요")
+        if self.operand and not re.fullmatch(r"[^\s.]+(\.[^\s.]+){0,7}",self.operand):
+            raise ValueError("두 번째 경로 오류")
+        return self
+
+
 class Sensor(Strict):
+    conversion: Conversion | None = None
     point_id: str = Field(pattern=r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){3}$", max_length=150)
     name: str = Field(min_length=1, max_length=80)
     source: Literal["modbus","bacnet","contact","counter","push"]
@@ -49,6 +66,8 @@ class Sensor(Strict):
 
     @model_validator(mode="after")
     def validate_spec(self):
+        if self.conversion and (self.gateway_id not in ("_direct","_mqtt") or self.unit=="bool"):
+            raise ValueError("숫자 JSON 센서만 변환할 수 있습니다")
         if self.low is not None and self.high is not None and self.low>=self.high:
             raise ValueError("정상 범위 오류")
         if self.gateway_id == "_mqtt":

@@ -309,3 +309,14 @@ CREATE TABLE IF NOT EXISTS facility_boards (
     FOREIGN KEY(site_id,facility_id) REFERENCES inventory_nodes(site_id,id)
 );
 CREATE INDEX IF NOT EXISTS commands_by_output ON control_commands(site_id,gateway_id,channel,created_at DESC);
+
+CREATE TABLE IF NOT EXISTS device_profiles (
+    site_id text NOT NULL, id bigint GENERATED ALWAYS AS IDENTITY, manufacturer text NOT NULL,
+    model text NOT NULL, revision bigint NOT NULL DEFAULT 1, config jsonb NOT NULL,
+    PRIMARY KEY(site_id,id), UNIQUE(site_id,manufacturer,model)
+);
+CREATE TABLE IF NOT EXISTS profile_devices (
+    site_id text NOT NULL, prefix text NOT NULL, name text NOT NULL, profile_id bigint NOT NULL,
+    revision bigint NOT NULL, config jsonb NOT NULL, digest text, created_at timestamptz DEFAULT clock_timestamp(),
+    PRIMARY KEY(site_id,prefix), FOREIGN KEY(site_id,profile_id) REFERENCES device_profiles(site_id,id)
+);

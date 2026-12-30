@@ -848,6 +848,85 @@ def check():
         expect(page.locator('.bdControl')).to_contain_text('켜기 성공')
         page.set_viewport_size({'width':390,'height':850})
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+        page.set_viewport_size({'width':1440,'height':960})
+        click('센서 관리')
+        page.get_by_text('장비 프로파일 · 데이터 변환',exact=True).click()
+        click('+ 프로파일 만들기')
+        pane=page.locator('.profiles')
+        pane.get_by_label('제조사').fill('모의제조사')
+        pane.get_by_label('모델명').fill('Env-3')
+        pane.get_by_label('배율').first.fill('0.1')
+        pane.get_by_label('보정값').first.fill('-1')
+        click('+ 측정 항목')
+        last=pane.locator('.profileMetric').last
+        last.get_by_label('항목 코드').fill('delta')
+        last.get_by_label('항목명').fill('온도차')
+        last.get_by_label('원본 경로').fill('env.temp')
+        last.get_by_label('연산').select_option('subtract')
+        last.get_by_label('두 번째 경로').fill('env.ref')
+        last.get_by_label('배율').fill('0.1')
+        raw='{"env":{"temp":245,"rh":57,"ref":220}}'
+        pane.locator('textarea').fill(raw)
+        click('변환 시험')
+        expect(pane.locator('.converted')).to_contain_text('온도 23.5 degC')
+        expect(pane.locator('.converted')).to_contain_text('온도차 2.5 degC')
+        shot('13-device-profile')
+        click('프로파일 저장')
+        expect(pane.get_by_text('프로파일 v1 저장 완료')).to_be_visible()
+        click('장비 추가')
+        pane.get_by_label('장비 ID (3구간)').fill('farm.test.env')
+        pane.get_by_label('장비 표시명').fill('환경장비')
+        pane.get_by_label('등록과 동시에 시험 수집 시작').check()
+        click('장비 및 항목 등록')
+        secret=pane.locator('.profileSecret code').inner_text()
+        click('장비 키 저장 완료')
+        profile_api=origin+'/api/v1/manage/sensors/profiles'
+        def profile_post(path,payload):
+            return page.request.post(profile_api+path,headers=admin_headers,data=payload)
+        def push_device(body,token,mid):
+            return page.request.post(origin+'/api/v1/devices/farm.test.env/push',data=body,
+                headers={'Content-Type':'application/json','X-Device-Key':token,'X-Message-ID':mid})
+        msg=str(uuid4())
+        assert push_device(raw,'invalid',msg).status==401
+        assert push_device('{"env":{"temp":245}}',secret,msg).status==422
+        assert push_device(raw,secret,msg).json()['count']==3
+        assert push_device(raw,secret,msg).status==200
+        assert push_device(raw.replace('245','2450'),secret,msg).status==409
+        def verify_profile(prefix):
+            for _ in range(20):
+                all_points=page.request.get(sensors_url,headers=admin_headers).json()['points']
+                actual={p['point_id'].split('.')[-1]:p['value'] for p in all_points if p['point_id'].startswith(prefix+'.')}
+                if actual==dict(temp=23.5,rh=57,delta=2.5):
+                    return
+                page.wait_for_timeout(300)
+            raise AssertionError(actual)
+        verify_profile('farm.test.env')
+        profile=page.request.get(profile_api,headers=admin_headers).json()['profiles'][0]
+        template=profile['config']
+        template['protocol']='mqtt'
+        rev_path='?profile_id='+str(profile['id'])+'&revision=1'
+        assert profile_post(rev_path,template).json()['revision']==2
+        assert profile_post(rev_path,template).status==409
+        assert push_device(raw,secret,str(uuid4())).status==200
+        deploy_path='/'+str(profile['id'])+'/deploy'
+        topic='farm/converted'
+        device_spec=dict(prefix='farm.test.mqtt',name='프로파일 구독',topic=topic,revision=2,testing=True)
+        assert profile_post(deploy_path,{**device_spec,'topic':'outside/test'}).status==422
+        assert profile_post(deploy_path,device_spec).status==200
+        wait_subscription(True)
+        publish(raw)
+        verify_profile('farm.test.mqtt')
+        rotated_device=profile_post('/devices/farm.test.env/rotate',{}).json()['token']
+        assert push_device(raw,secret,str(uuid4())).status==401
+        assert push_device(raw,rotated_device,str(uuid4())).status==200
+        modbus=dict(manufacturer='모의제조사',model='M-2',protocol='modbus',interval_s=5,
+            metrics=[dict(code='temp',label='온도',unit='degC',register=0,conversion=dict(factor=0.1)),
+                     dict(code='rh',label='습도',unit='%',register=1)])
+        mod_id=profile_post('',modbus).json()['id']
+        mod_path='/'+str(mod_id)+'/deploy'
+        mod_spec=dict(prefix='farm.test.rtu',name='모의 레지스터',revision=1)
+        assert profile_post(mod_path,{**mod_spec,'address':101}).status==422
+        assert len(profile_post(mod_path,{**mod_spec,'address':100}).json()['points'])==2
         browser.close()
 
 

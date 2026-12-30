@@ -16,16 +16,44 @@ from transport import SITE
 direct = APIRouter(prefix="/api/v1/sensors")
 
 
-def extract_value(raw,spec):
-    value=json.loads(raw)
-    for field in spec["value_path"].split("."):
+def number_at(data,path,boolean=False):
+    value=data
+    for field in path.split("."):
         value=value[field]
-    if isinstance(value,bool) and spec["unit"]!="bool":
+    if isinstance(value,bool) and not boolean:
         raise ValueError()
     value=float(value)
-    if not math.isfinite(value) or (spec["unit"]=="bool" and value not in (0,1)):
+    if not math.isfinite(value) or (boolean and value not in (0,1)):
         raise ValueError()
     return value
+
+
+def convert(data,spec):
+    value=number_at(data,spec["value_path"],spec["unit"]=="bool")
+    rule=spec.get("conversion")
+    if not rule:
+        return value
+    op=rule["operation"]
+    if op!="value":
+        rhs=number_at(data,rule["operand"])
+        if op=="add":
+            value+=rhs
+        elif op=="subtract":
+            value-=rhs
+        elif op=="multiply":
+            value*=rhs
+        elif op=="divide" and rhs!=0:
+            value/=rhs
+        else:
+            raise ValueError()
+    value=value*rule["factor"]+rule["offset"]
+    if not math.isfinite(value):
+        raise ValueError()
+    return value
+
+
+def extract_value(raw,spec):
+    return convert(json.loads(raw),spec)
 
 
 def receive(pid, key, message_id, raw):

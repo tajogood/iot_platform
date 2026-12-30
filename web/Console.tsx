@@ -1,3 +1,4 @@
+import { Profiles } from './Profiles'
 import { Discovery, type Candidate } from './Discovery'
 import { Bulk } from './Bulk'
 import * as React from 'react'
@@ -720,6 +721,7 @@ function Manage({ tab }: { tab: number }) {
       </div>}
       {data && tab === 6 && (
         <>
+          <Profiles api={api} refresh={()=>void run(load)}/>
           <Discovery api={api} disabled={busy||!!issued||editing} choose={item=>{
             selectCandidate(item)
             I('')
