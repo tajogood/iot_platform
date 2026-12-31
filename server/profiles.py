@@ -135,38 +135,110 @@ def key_digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+class DeploymentList(Strict):
+    revision: int = Field(ge=1)
+    items: list[dict] = Field(min_length=1, max_length=50)
+    testing: bool = False
+    commit: bool = False
+
+
+def profile_for_deploy(db, profile_id, revision):
+    row=db.execute("""SELECT config FROM device_profiles WHERE site_id=%s AND id=%s AND revision=%s
+        FOR SHARE""",(SITE,profile_id,revision)).fetchone()
+    if not row:
+        raise HTTPException(409,"프로파일 버전을 다시 확인하세요")
+    p=Profile.model_validate(row["config"])
+    validate(p)
+    db.execute("SELECT pg_advisory_xact_lock(317001)")
+    return p
+
+
+def expand(p,item):
+    result=[]
+    for m in p.metrics:
+        if p.protocol=="modbus":
+            options=dict(source="modbus",address=item.address+m.register,scale=m.conversion.factor,unit=m.unit)
+        else:
+            options=dict(source="push",address=0,gateway_id="_direct" if p.protocol=="http" else "_mqtt",
+                         topic=item.topic if p.protocol=="mqtt" else "",**mapping(m))
+        try:
+            result.append(Sensor(point_id=item.prefix+"."+m.code,name=item.name+" · "+m.label,
+                interval_s=p.interval_s,model=p.manufacturer+" "+p.model,serial=item.serial,**options))
+        except ValidationError as exc:
+            raise HTTPException(422,m.label+" · 토픽 또는 모의 주소와 단위를 확인하세요") from exc
+    return result
+
+
+def install(db,profile_id,p,item,specs,actor):
+    token=secrets.token_urlsafe(32) if p.protocol=="http" else None
+    if not db.execute("""INSERT INTO profile_devices(site_id,prefix,name,profile_id,revision,config,digest)
+        VALUES(%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+        (SITE,item.prefix,item.name,profile_id,item.revision,Jsonb(p.model_dump()),
+         key_digest(token) if token else None)).rowcount:
+        raise HTTPException(409,"이미 등록한 장비 ID입니다")
+    points=[record(db,spec,"testing" if item.testing else "registered",actor,
+                   f"프로파일 {profile_id} v{item.revision}",True) for spec in specs]
+    return dict(points=points,token=token)
+
+
 @manage.post(BASE+"/{profile_id}/deploy")
 def deploy(profile_id:int,item:Deployment,response:Response,actor=Depends(admin)):
     response.headers["Cache-Control"]="no-store"
     with connect() as db:
-        row=db.execute("""SELECT config FROM device_profiles WHERE site_id=%s AND id=%s AND revision=%s
-            FOR SHARE""",(SITE,profile_id,item.revision)).fetchone()
-        if not row:
-            raise HTTPException(409,"프로파일 버전을 다시 확인하세요")
-        p=Profile.model_validate(row["config"])
-        validate(p)
-        db.execute("SELECT pg_advisory_xact_lock(317001)")
-        token=secrets.token_urlsafe(32) if p.protocol=="http" else None
-        if not db.execute("""INSERT INTO profile_devices(site_id,prefix,name,profile_id,revision,config,digest)
-            VALUES(%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
-            (SITE,item.prefix,item.name,profile_id,item.revision,Jsonb(row["config"]),
-             key_digest(token) if token else None)).rowcount:
-            raise HTTPException(409,"이미 등록한 장비 ID입니다")
-        result=[]
-        for m in p.metrics:
-            if p.protocol=="modbus":
-                options=dict(source="modbus",address=item.address+m.register,scale=m.conversion.factor,unit=m.unit)
-            else:
-                options=dict(source="push",address=0,gateway_id="_direct" if token else "_mqtt",
-                             topic="" if token else item.topic,**mapping(m))
+        p=profile_for_deploy(db,profile_id,item.revision)
+        return install(db,profile_id,p,item,expand(p,item),actor)
+
+
+@manage.post(BASE+"/{profile_id}/batch")
+def batch(profile_id:int,body:DeploymentList,response:Response,actor=Depends(admin)):
+    response.headers["Cache-Control"]="no-store"
+    with connect() as db:
+        p=profile_for_deploy(db,profile_id,body.revision)
+        if len(p.metrics)*len(body.items)>500:
+            raise HTTPException(422,"한 번에 센서 500개까지 등록할 수 있습니다")
+        errors=[]
+        plan=[]
+        prefixes=set()
+        ids=set()
+        names=set()
+        addresses=set()
+        for i,row in enumerate(body.items,1):
             try:
-                spec=Sensor(point_id=item.prefix+"."+m.code,name=item.name+" · "+m.label,
-                    interval_s=p.interval_s,model=p.manufacturer+" "+p.model,serial=item.serial,**options)
+                item=Deployment.model_validate({**row,"revision":body.revision,"testing":body.testing})
+                specs=expand(p,item)
+                if p.protocol=="mqtt":
+                    from server.external_mqtt import allowed
+                    if not allowed(item.topic):
+                        raise HTTPException(422,"외부 MQTT 설정과 허용 토픽 접두어를 확인하세요")
+                if item.prefix in prefixes or db.execute(
+                    "SELECT 1 FROM profile_devices WHERE site_id=%s AND prefix=%s",(SITE,item.prefix)).fetchone():
+                    raise HTTPException(409,"장비 ID 중복")
+                pids=[r.point_id for r in specs]
+                labels=[r.name for r in specs]
+                regs=[r.address for r in specs if r.source=="modbus"]
+                if ids.intersection(pids) or names.intersection(labels) or addresses.intersection(regs):
+                    raise HTTPException(409,"목록 내 센서 ID, 이름 또는 통신 주소 중복")
+                if db.execute("""SELECT 1 FROM points WHERE site_id=%s AND
+                    (point_id=ANY(%s) OR name=ANY(%s) OR
+                    (source='modbus' AND state!='disabled' AND address=ANY(%s::int[]))) LIMIT 1""",
+                    (SITE,pids,labels,regs)).fetchone():
+                    raise HTTPException(409,"기존 센서 ID, 이름 또는 통신 주소 중복")
+                prefixes.add(item.prefix)
+                ids.update(pids)
+                names.update(labels)
+                addresses.update(regs)
+                plan.append((item,specs))
             except ValidationError as exc:
-                raise HTTPException(422,m.label+" · 토픽 또는 모의 주소와 단위를 확인하세요") from exc
-            result.append(record(db,spec,"testing" if item.testing else "registered",actor,
-                                 f"프로파일 {profile_id} v{item.revision}",True))
-        return dict(points=result,token=token)
+                errors.append(f"{i}행 · 입력 형식 확인 · {exc.errors()[0]['loc'][0]}")
+            except HTTPException as exc:
+                errors.append(f"{i}행 · {exc.detail}")
+        keys={}
+        if body.commit and not errors:
+            for item,specs in plan:
+                result=install(db,profile_id,p,item,specs,actor)
+                if result["token"]:
+                    keys[item.prefix]=result["token"]
+        return dict(errors=errors,keys=keys,count=len(ids),registered=body.commit and not errors)
 
 
 @manage.post(BASE+"/devices/{prefix}/rotate")

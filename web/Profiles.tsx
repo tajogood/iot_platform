@@ -1,3 +1,4 @@
+import {ProfileBatch} from './ProfileBatch'
 import * as React from 'react'
 import {useState} from 'react'
 import './profiles.css'
@@ -19,6 +20,8 @@ const base='sensors/profiles'
 const example='{"env":{"temp":23.5,"rh":62}}'
 
 export function Profiles({api,refresh}:{api:(path:string,method?:string,body?:any)=>Promise<any>,refresh:()=>void}){
+  const [batch,bulk]=useState<Profile>()
+  const [search,filter]=useState('')
   const [catalog,load]=useState<Catalog>({profiles:[],devices:[]})
   const [editing,edit]=useState<Profile|null>()
   const [draft,set]=useState(initial)
@@ -48,7 +51,7 @@ export function Profiles({api,refresh}:{api:(path:string,method?:string,body?:an
       return
     }
     const saved=await api(base+(editing?'?profile_id='+editing.id+'&revision='+editing.revision:''),'POST',draft)
-    edit(undefined);notify('프로파일 v'+saved.revision+' 저장 완료');await reload()
+    filter('');edit(undefined);notify('프로파일 v'+saved.revision+' 저장 완료');await reload()
   }
   async function deploy(form:HTMLFormElement,p:Profile){
     const f=new FormData(form),prefix=String(f.get('prefix')).trim()
@@ -60,11 +63,20 @@ export function Profiles({api,refresh}:{api:(path:string,method?:string,body?:an
   }
   return <details className="profiles sensorGuide" onToggle={e=>{if(e.currentTarget.open)void run(reload)}}>
     <summary>장비 프로파일 · 데이터 변환</summary>
+    {batch?<ProfileBatch model={batch.config} close={()=>{bulk(undefined);void run(reload)}} send={async body=>{
+      const result=await api(base+'/'+batch.id+'/batch','POST',{...body,revision:batch.revision})
+      if(result.registered)refresh()
+      return result
+    }}/>:<>
     <div className="profileBar">
       <b>제조사·모델 {catalog.profiles.length}개</b>
       <button disabled={busy} onClick={()=>void run(reload)}>목록 갱신</button>
       <button disabled={busy||!!issued} value="new" onClick={()=>open(null)}>+ 프로파일 만들기</button>
     </div>
+    {editing===undefined&&!selected&&<>
+      <p>제조사와 모델별로 통신 설정을 저장한 뒤 같은 모델의 장비를 엑셀에서 복사해 일괄 등록하세요.</p>
+      {!!catalog.profiles.length&&<input type="search" aria-label="제조사 또는 모델 검색" placeholder="제조사, 모델, 통신 방식 검색" value={search} onChange={e=>filter(e.target.value)}/>}
+    </>}
     {issued&&<div className="profileSecret">
       <b>HTTP 장비 키 · 지금만 표시됩니다</b>
       <div>POST /api/v1/devices/{issued.prefix}/push</div>
@@ -72,15 +84,26 @@ export function Profiles({api,refresh}:{api:(path:string,method?:string,body?:an
       <button onClick={()=>issue(undefined)}>장비 키 저장 완료</button>
     </div>}
     {message&&<div role="status">{message}</div>}
-    {editing===undefined&&!selected&&catalog.profiles.map(p=><div className="profileBar" key={p.id}>
+    {editing===undefined&&!selected&&catalog.profiles.filter(({config:c})=>[c.manufacturer,c.model,protocols[c.protocol]].join(' ').toLowerCase().includes(search.trim().toLowerCase())).map(p=><div className="profileBar" key={p.id}>
       <div><b>{p.config.manufacturer} · {p.config.model}　v{p.revision}</b>
         <div>{protocols[p.config.protocol]} · {p.config.interval_s}초 · {p.config.metrics.map(m=>m.label).join(', ')}</div></div>
+      <button value="new" disabled={busy||!!issued} onClick={()=>{bulk(p);fail('');notify('')}}>장비 일괄 등록</button>
+      <button disabled={busy||!!issued} onClick={()=>{open(p);edit(null);set({...p.config,model:''})}}>새 모델로 복제</button>
       <button disabled={busy||!!issued} onClick={()=>open(p)}>프로파일 수정</button>
       <button disabled={busy||!!issued} onClick={()=>{choose(p);fail('');notify('')}}>장비 추가</button>
     </div>)}
     {editing!==undefined&&<form onSubmit={e=>{e.preventDefault();void run(()=>submit((e.nativeEvent as SubmitEvent).submitter?.getAttribute('value')==='test'))}}>
       <fieldset disabled={busy}>
       <b>{editing?'수정한 설정은 새로 등록할 장비에만 적용됩니다.':'온습도 예시에서 시작하거나 항목을 변경하세요.'}</b>
+      {!editing&&<div className="profileBar">
+        <b>측정 항목 템플릿</b>
+        {['온습도','공기질','전력','접점'].map((label,i)=><button type="button" key={label} onClick={()=>{
+          const metrics=[initial().metrics,[metric('co2','이산화탄소','ppm','co2',2),metric('pm25','미세먼지','ug/m3','pm25',4)],
+            [metric('power','소비 전력','kW','power',3)],[metric('door','문 열림','bool','door')]][i]
+          patch({metrics:modbus?metrics.map(m=>({...m,path:'value'})):metrics})
+          sample(modbus?JSON.stringify(Object.fromEntries(metrics.map(m=>[m.register,10]))):[example,'{"co2":640,"pm25":12}','{"power":3.4}','{"door":1}'][i])
+        }} disabled={modbus&&i===3}>{label}</button>)}
+      </div>}
       <div className="profileGrid">
         <label>제조사<input required maxLength={40} value={draft.manufacturer} onChange={e=>patch({manufacturer:e.target.value})}/></label>
         <label>모델명<input required maxLength={50} value={draft.model} onChange={e=>patch({model:e.target.value})}/></label>
@@ -149,5 +172,6 @@ export function Profiles({api,refresh}:{api:(path:string,method?:string,body?:an
           })
         }}>HTTP 장비 키 재발급</button>}
       </div>)}</details>}
+    </>}
   </details>
 }
