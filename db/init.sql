@@ -333,3 +333,10 @@ CREATE TABLE IF NOT EXISTS live_quality_limits (
     PRIMARY KEY(site_id,point_id),
     FOREIGN KEY(site_id,point_id) REFERENCES points ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS push_queue_status (
+    site_id text NOT NULL, gateway_id text NOT NULL, body jsonb NOT NULL,
+    received_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY(site_id,gateway_id),
+    FOREIGN KEY(site_id,gateway_id) REFERENCES push_gateways ON DELETE CASCADE
+);

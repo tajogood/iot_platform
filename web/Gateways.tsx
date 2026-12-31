@@ -5,12 +5,33 @@ import * as React from 'react'
 import {useState,useEffect} from 'react'
 import './gateways.css'
 
-type Point = {name:string,point_id:string,unit:string,ts:string|null,value:number|null,quality:string,state:string}
-type Gateway = {name:string,gateway_id:string,location:string,enabled:boolean,protocol:string,
+type Point = {period?:number,name:string,point_id:string,unit:string,ts:string|null,value:number|null,quality:string,state:string}
+type Gateway = {queue?:Delivery,name:string,gateway_id:string,location:string,enabled:boolean,protocol:string,
   status:string,timeout_s:number,revision:number,last_seen:string|null,points:Point[]}
 const date=(t:string|null)=>t?new Date(t).toLocaleString('ko-KR'):'—'
 const states:Record<string,string>={registered:'등록',testing:'시험 중',operating:'운영',maintenance:'점검',disabled:'중지'}
 const base='/api/v1/manage/gateways'
+type Delivery={pending:number,retrying?:number,held?:number,recovered?:number,oldest_s?:number,last_ack?:string|null,reported_at:string,stale:boolean}
+function DeliverySummary({gateway:g,trial=false}:{gateway:Gateway,trial?:boolean}){
+  const q=g.queue
+  const operating=g.points.filter(p=>p.state==='operating')
+  const missing=operating.filter(p=>!p.ts||Date.now()-Date.parse(p.ts)>Math.max(15,3*(p.period||60))*1000)
+  const invalid=operating.filter(p=>!missing.includes(p)&&p.quality!=='good')
+  const attention=missing.length||invalid.length||q?.stale||q?.held||q?.retrying
+  return <details className="deliveryBox" data-check={!!attention}>
+    <summary>수집 상태　운영 {operating.length}개 · 미수신/지연 {missing.length}개 · 품질 이상 {invalid.length}개
+      <b>{q?(q.stale?'이전 보고 · ':'')+'전송 대기 '+q.pending+'건'+(q.held?' · 보류 '+q.held+'건':''):trial?'체험판 · 전송 대기열 미연결':'대기열 보고 없음'}</b>
+    </summary>
+    <div>운영 센서의 최근 측정 시각을 기준으로 수집 주기 3배와 15초 중 긴 시간을 초과하면 지연으로 표시합니다.</div>
+    {missing.length>0&&<div>미수신/지연 · {missing.map(p=>p.name).join(', ')}</div>}
+    {invalid.length>0&&<div>품질 이상 · {invalid.map(p=>p.name).join(', ')}</div>}
+    {q?<><div>대기열 보고 {date(q.reported_at)} {q.stale&&' · 보고가 오래되어 현재 상태와 다를 수 있습니다.'}</div>
+      <div>재시도 대기 {q.retrying??'—'}건 · 보류 {q.held??'—'}건 · 재시도 성공 누계 {q.recovered??'—'}건</div>
+      <div>최장 대기 {q.oldest_s??'—'}초 · 마지막 저장 확인 {date(q.last_ack??null)}</div>
+      {!!q.held&&<div>장비의 전송 프로그램에서 보류 ID와 오류 코드를 확인하세요. 원본은 장비에 남아 있습니다.</div>}
+    </>:<div>{trial?'가상 장비는 실제 로컬 저장소와 연결되지 않습니다.':'대기열 상태를 보고하는 전송 프로그램이 필요합니다.'} 연결하면 대기 건수, 재시도, 보류, 마지막 저장 확인 시각을 볼 수 있습니다.</div>}
+  </details>
+}
 
 export function Gateways(){
   const [rows,setRows]=useState<Gateway[]>([])
@@ -114,6 +135,7 @@ export function Gateways(){
     {visible.map(r=><div className="gateway" key={r.gateway_id}>
       <div className="sensorHead"><b>{r.name} · {r.gateway_id}</b><span className={r.status==='연결됨'?'online':''}>{r.status}</span></div>
       <div className="meta">{r.protocol}　{r.location||'위치 미지정'}　·　마지막 수신 {date(r.last_seen)}　·　지연 기준 {r.timeout_s}초</div>
+      <DeliverySummary gateway={r}/>
       <button onClick={()=>select(selected===r.gateway_id?'':r.gateway_id)} aria-expanded={selected===r.gateway_id}>연결 센서 {r.points.length}개 {selected===r.gateway_id?'접기':'보기'}</button>
       {r.protocol!=='MQTT'&&<>
         <button aria-expanded={control===r.gateway_id} onClick={()=>toggle(control===r.gateway_id?'':r.gateway_id)}>장비 제어</button>

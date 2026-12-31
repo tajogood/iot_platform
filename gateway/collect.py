@@ -116,7 +116,7 @@ async def report(box, mqtt, devices):
             continue
         free = shutil.disk_usage(STATE).free
         body = dict(gateway_id=GATEWAY, sent_at=utc(), uptime_s=int(time.monotonic()-started),
-                    free_bytes=free, pending=box.count(), devices=devices,
+                    free_bytes=free, devices=devices, **box.stats(),
                     low_disk=free < 2*1024**3)
         if body["low_disk"]:
             logging.warning("남은 용량 2 GiB 미만")
@@ -137,8 +137,12 @@ async def sender(path, mqtt, replies):
         box = await loop.run_in_executor(worker, open_box)
         try:
             while True:
-                if not await loop.run_in_executor(worker, box.deliver, mqtt):
-                    await asyncio.sleep(0.05)
+                try:
+                    if not await loop.run_in_executor(worker, box.deliver, mqtt):
+                        await asyncio.sleep(0.1 if mqtt.is_connected() else 1)
+                except sqlite3.OperationalError:
+                    logging.exception("대기열 접근 실패, 저장된 원본으로 재시도")
+                    await asyncio.sleep(2)
         finally:
             await loop.run_in_executor(worker, box.db.close)
 

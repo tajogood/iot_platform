@@ -22,3 +22,8 @@
 .autoRules .choices input{width:auto;margin-right:6px;accent-color:#075e53}
 .autoRules .simulation{background:#edf7f4;border-radius:12px;padding:14px;margin:14px 0}
 .autoRules .simulation [role=status]{padding:10px 0;font-weight:700}
+.fleet .deliveryBox{background:#f0f7f8;color:#285260;border-radius:10px;padding:10px 14px;margin:10px 0;font-size:13px;line-height:1.9;overflow-wrap:anywhere}
+.fleet .deliveryBox[data-check=true]{background:#fff4e5;color:#853a11}
+.fleet .deliveryBox summary{cursor:pointer;font-weight:600}
+.fleet .deliveryBox b{display:inline-block;margin-left:12px}
+.fleet .deliveryBox[open] summary{padding-bottom:6px;margin-bottom:6px;border-bottom:1px solid #bccfce}

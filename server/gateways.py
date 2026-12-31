@@ -8,6 +8,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from psycopg.errors import UniqueViolation
+from psycopg.types.json import Jsonb
 from pydantic import Field, AwareDatetime
 
 from contracts import Strict
@@ -37,6 +38,15 @@ def digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+class QueueReport(Strict):
+    pending: int = Field(ge=0)
+    retrying: int = Field(ge=0)
+    held: int = Field(ge=0)
+    recovered: int = Field(ge=0)
+    oldest_s: int = Field(ge=0)
+    last_ack: AwareDatetime | None
+
+
 @manage.get("/gateways")
 def listing():
     with connect() as db:
@@ -47,14 +57,26 @@ def listing():
         rows.extend(db.execute("""SELECT gateway_id,name,location,timeout_s,enabled,
             last_seen,revision,'HTTP PUSH' AS protocol FROM push_gateways
             WHERE site_id=%s ORDER BY gateway_id""",(SITE,)).fetchall())
+        reports = db.execute("""SELECT gateway_id,body,received_at FROM push_queue_status
+            WHERE site_id=%s UNION ALL
+            (SELECT gateway_id,body,received_at FROM gateway_status
+             WHERE site_id=%s AND gateway_id=%s ORDER BY received_at DESC LIMIT 1)""",
+            (SITE,SITE,GATEWAY)).fetchall()
         by_id = {r["gateway_id"]:r for r in rows}
+        for report in reports:
+            body=report["body"]
+            if "pending" in body and report["gateway_id"] in by_id:
+                by_id[report["gateway_id"]]["queue"]={
+                    **{k:body[k] for k in QueueReport.model_fields if k in body},
+                    "reported_at":report["received_at"],
+                    "stale":datetime.now(timezone.utc)-report["received_at"]>timedelta(seconds=125)}
         for row in rows:
             row["points"] = []
             row["status"] = ("중지" if not row["enabled"] else "수신 대기" if not row["last_seen"]
                              else "지연" if datetime.now(timezone.utc)-row["last_seen"] >
                              timedelta(seconds=row["timeout_s"]) else "연결됨")
         for p in db.execute("""SELECT p.name,p.point_id,p.spec->>'unit' AS unit,
-                p.spec->>'gateway_id' AS gid,p.state,r.ts,r.value,r.quality
+                p.spec->>'gateway_id' AS gid,CASE WHEN p.source='contact' THEN 60 ELSE (p.spec->>'interval_s')::int END AS period,p.state,r.ts,r.value,r.quality
                 FROM points p LEFT JOIN LATERAL
                 (SELECT ts,value,quality FROM readings WHERE site_id=p.site_id AND point_id=p.point_id
                  ORDER BY ts DESC LIMIT 1) r ON true WHERE p.site_id=%s
@@ -127,9 +149,16 @@ def authenticate(db,gid,key):
 
 
 @inbound.post("/{gid}/heartbeat")
-def heartbeat(gid:str, x_gateway_key:str=Header(default="")):
+def heartbeat(gid:str, x_gateway_key:str=Header(default=""), report:QueueReport|None=None):
     with connect() as db:
         authenticate(db,gid,x_gateway_key)
+        if report:
+            if report.retrying+report.held>report.pending:
+                raise HTTPException(422,"대기 건수 불일치")
+            db.execute("""INSERT INTO push_queue_status(site_id,gateway_id,body)
+                VALUES(%s,%s,%s) ON CONFLICT(site_id,gateway_id) DO UPDATE
+                SET body=excluded.body,received_at=clock_timestamp()""",
+                (SITE,gid,Jsonb(report.model_dump(mode="json"))))
     return {"ok":True}
 
 
