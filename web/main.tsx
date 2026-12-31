@@ -1,3 +1,4 @@
+import {Team,SessionGate} from './Team'
 import {LiveQuality} from './LiveQuality'
 import { Board } from './Board'
 import { Inventory } from './Inventory'
@@ -108,8 +109,8 @@ function App() {
           </svg>
           LARIX
         </div>
-        {[0,14,12,1,2,3,4,5,13,11,6,7,8,9,10].map(i => {
-          const name = i===14?'사업장 관제':i===13?'사업장 관리':i===12?'수신 모니터':i===11?'게이트웨이 관리':i===10?'전시관 시연':tabs[i]
+        {[0,14,12,1,2,3,4,5,13,11,6,15,7,8,9,10].map(i => {
+          const name = i===15?'사용자 권한':i===14?'사업장 관제':i===13?'사업장 관리':i===12?'수신 모니터':i===11?'게이트웨이 관리':i===10?'전시관 시연':tabs[i]
           return (
           <React.Fragment key={name}>
             {[0, 4, 13, 10].includes(i) && (
@@ -125,7 +126,7 @@ function App() {
               </div>
             )}
             <button aria-current={tab === i ? 'page' : undefined} onClick={() => navigate(i)}>
-              <Icon n={i===14?0:i===13?0:i===12?7:i===11?9:i} />
+              <Icon n={i===15?9:i===14?0:i===13?0:i===12?7:i===11?9:i} />
               {name}
             </button>
           </React.Fragment>
@@ -139,13 +140,13 @@ function App() {
           <span>모의 자료</span>
         </header>
         <div className="pageTitle">
-          <h1>{tab === 14 ? '사업장 관제' : tab === 13 ? '사업장 관리' : tab === 12 ? '수신 모니터' : tab === 11 ? '게이트웨이 관리' : tab === 10 ? '전시관 시연' : tab === 0 ? '통합 현황' : tabs[tab]}</h1>
+          <h1>{tab === 15 ? '사용자 권한' : tab === 14 ? '사업장 관제' : tab === 13 ? '사업장 관리' : tab === 12 ? '수신 모니터' : tab === 11 ? '게이트웨이 관리' : tab === 10 ? '전시관 시연' : tab === 0 ? '통합 현황' : tabs[tab]}</h1>
           <button onClick={() => navigate(tab === 10 ? 0 : 10)}>
             <Icon n={tab === 10 ? 0 : 10} />
             {tab === 10 ? '현황으로 복귀' : '시연 모드'}
           </button>
         </div>
-        {tab === 7 ? <LiveQuality reports={<Live tab={7}/>}/> : tab === 14 ? <Board/> : tab === 13 ? <Inventory/> : tab === 12 ? <Monitor/> : tab === 11 ? <Gateways/> : tab === 10 ? (
+        {tab === 15 ? <Team/> : tab === 7 ? <LiveQuality reports={<Live tab={7}/>}/> : tab === 14 ? <Board/> : tab === 13 ? <Inventory/> : tab === 12 ? <Monitor/> : tab === 11 ? <Gateways/> : tab === 10 ? (
           <>
             <div className="demoNote">시연 전용 · 가상 전시관 4개 공간 · 수집 기록과 분리됨</div>
             <Showcase />
@@ -263,4 +264,4 @@ function Live({ tab }: { tab: number }) {
     </div>
   )
 }
-createRoot(document.getElementById('root')!).render(<App />)
+createRoot(document.getElementById('root')!).render(<SessionGate><App /></SessionGate>)

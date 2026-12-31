@@ -304,7 +304,7 @@ function Manage({ tab }: { tab: number }) {
   async function load() {
     const result =
       tab === 9
-        ? { users: await api('accounts'), activity: await api('operators') }
+        ? { activity: await api('operators') }
         : await api(
             tab === 6
               ? 'sensors'
@@ -337,12 +337,6 @@ function Manage({ tab }: { tab: number }) {
     const values = new FormData(form)
     const val = (k: string) => String(values.get(k) || '')
     const num = (k: string) => Number(val(k))
-    if (tab === 9) {
-      const user = await api('accounts', 'POST', { username: val('username'), role: val('role') })
-      M('개인 키 · 한 번만 표시됩니다 ' + user.key)
-      D({ ...data, users: await api('accounts') })
-      return
-    }
     if (tab === 7) {
       await api('corrections', 'POST', {
         point_id: val('point'),
@@ -612,47 +606,7 @@ function Manage({ tab }: { tab: number }) {
       {[7, 8].includes(tab) && <p>한국 시간 기준 양 끝 날짜 포함 · 최대 31일</p>}
       {data && tab === 9 && (
         <>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              const f = e.currentTarget
-              run(() => save(f))
-            }}
-          >
-            <div className="fields">
-              {input('새 사용자 ID', 'username')}
-              <label>
-                권한
-                <select name="role">
-                  <option value="viewer">열람자</option>
-                  <option value="operator">담당자</option>
-                  <option value="admin">관리자</option>
-                </select>
-              </label>
-            </div>
-            <button value="issue" disabled={busy}>
-              개인 키 발급
-            </button>
-          </form>
-          <Table
-            cols={['사용자', '권한', '접근 관리']}
-            rows={data.users.map((u: Item) => [
-              u.actor,
-              ({ admin: '관리자', operator: '담당자', viewer: '열람자' } as Item)[u.role],
-              <button
-                onClick={() =>
-                  run(async () => {
-                    if (confirm(u.actor + ' 키를 폐기하시겠습니까?')) {
-                      await api('accounts/' + u.actor, 'DELETE')
-                      await load()
-                    }
-                  })
-                }
-              >
-                키 폐기
-              </button>,
-            ])}
-          />
+          <p>계정 발급과 변경은 사용자 권한 메뉴에서 관리하세요.</p>
           <Table
             cols={['작업자', '기록 수', '최근 활동']}
             rows={data.activity.map((r: Item) => [r.actor, r.actions, when(r.last_action)])}

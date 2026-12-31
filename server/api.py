@@ -9,6 +9,7 @@ from server.direct import direct
 from server.external_mqtt import subscriber
 from server.monitor import capture
 from server.customers import customers
+from server.staff import staff
 from server import alerts, rules, reports, advice, ops, spreadsheets, discovery, controls, automation, boards, profiles
 from server.history import router, require_key
 from server.rollups import worker
@@ -98,6 +99,7 @@ app.middleware("http")(capture)
 app.get("/healthz",include_in_schema=False)(ops.health)
 app.include_router(manage)
 app.include_router(customers)
+app.include_router(staff)
 app.include_router(inbound)
 app.include_router(direct)
 app.include_router(profiles.devices)

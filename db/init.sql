@@ -340,3 +340,9 @@ CREATE TABLE IF NOT EXISTS push_queue_status (
     PRIMARY KEY(site_id,gateway_id),
     FOREIGN KEY(site_id,gateway_id) REFERENCES push_gateways ON DELETE CASCADE
 );
+
+-- NULL preserves the existing site-wide account contract. An empty list grants no facilities.
+ALTER TABLE console_users ADD COLUMN IF NOT EXISTS facilities bigint[];
+ALTER TABLE console_users ADD COLUMN IF NOT EXISTS can_control boolean NOT NULL DEFAULT false;
+ALTER TABLE console_users ADD COLUMN IF NOT EXISTS enabled boolean NOT NULL DEFAULT true;
+ALTER TABLE console_users ADD COLUMN IF NOT EXISTS access_version uuid NOT NULL DEFAULT gen_random_uuid();

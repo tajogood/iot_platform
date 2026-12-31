@@ -51,7 +51,7 @@ def admin(request:Request, key: str | None=Security(admin_key), actor: str=Heade
             secret = None
     if not secret or not hmac.compare_digest(key.encode(),secret.encode()):
         with connect() as db:
-            user=db.execute("SELECT * FROM console_users WHERE site_id=%s AND actor=%s",
+            user=db.execute("SELECT * FROM console_users WHERE site_id=%s AND actor=%s AND enabled AND facilities IS NULL",
                             (SITE,actor.strip())).fetchone()
         route=request.scope["route"].path
         allowed={"admin","operator","viewer"} if route in (
@@ -401,7 +401,7 @@ def issue(account:Account,actor=Depends(admin)):
     if account.username in ("system","bootstrap"):
         raise HTTPException(422,"예약된 사용자 이름입니다")
     with connect() as db:
-        result=db.execute("""INSERT INTO console_users VALUES(%s,%s,%s,%s)
+        result=db.execute("""INSERT INTO console_users(site_id,actor,role,digest) VALUES(%s,%s,%s,%s)
             ON CONFLICT DO NOTHING RETURNING actor""",
             (SITE,account.username,account.role,hashlib.sha256(key.encode()).hexdigest())).fetchone()
         if not result:

@@ -1,0 +1,13 @@
+.team{max-width:1180px;margin:20px auto;overflow-wrap:anywhere;line-height:1.65;font-size:14px}
+.team .top,.teamRow{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.teamRoles{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:20px 0}
+.teamRoles div,.teamKey,.team form{background:#f1f6fb;border-radius:12px;padding:16px}
+.teamRoles b,.teamKey code{display:block;color:#106859;font-size:16px}
+.team fieldset{border:1px solid #ccdce9;margin:14px 0;padding:12px;border-radius:10px}
+.team fieldset label{display:inline-flex;gap:6px;margin-right:15px;align-items:center}
+.team input[type=checkbox]{width:16px;height:16px;vertical-align:middle;accent-color:#087967}
+.teamRow{border-top:1px solid #e0e9f0;padding:14px 0}
+.teamRow button{margin:3px}
+.team h3{margin-top:26px}
+.team [role=status]{color:#8c4613}
+.team .fields input,.team .fields select{width:100%;box-sizing:border-box}

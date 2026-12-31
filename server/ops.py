@@ -136,7 +136,7 @@ async def watch():
         await asyncio.sleep(5)
 
 
-def login(header,audit):
+def login(header,audit,allow_scoped=False):
     from server.registry import log
     try:
         scheme,token=header.split()
@@ -150,8 +150,8 @@ def login(header,audit):
     with connect() as db:
         valid=user=="bootstrap" and hmac.compare_digest(key,os.getenv("ADMIN_API_KEY",""))
         if not valid:
-            row=db.execute("SELECT digest FROM console_users WHERE site_id=%s AND actor=%s",
-                           (SITE,user)).fetchone()
+            row=db.execute("SELECT digest FROM console_users WHERE site_id=%s AND actor=%s AND enabled AND (facilities IS NULL OR %s)",
+                           (SITE,user,allow_scoped)).fetchone()
             valid=bool(row and hmac.compare_digest(row["digest"],hashlib.sha256(key.encode()).hexdigest()))
         if audit or not valid:
             log(db,"*",user,"화면 로그인" if valid else "화면 인증 실패",{})
@@ -161,7 +161,8 @@ def login(header,audit):
 async def protect(request,call_next):
     path=request.url.path
     if os.getenv("CONSOLE_LOGIN")=="yes" and path not in ("/healthz","/customer","/reader.js","/reader.css") and not path.startswith("/api/v1/"):
-        if not await asyncio.to_thread(login,request.headers.get("authorization",""),path=="/"):
+        if not await asyncio.to_thread(login,request.headers.get("authorization",""),path=="/",
+                                       path in ("/","/index.html") or path.startswith("/assets/")):
             return Response(status_code=401,headers={"WWW-Authenticate":'Basic realm="IoT console"'})
     response=await call_next(request)
     response.headers["X-Content-Type-Options"]="nosniff"
