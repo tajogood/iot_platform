@@ -1,0 +1,18 @@
+.liveQ .top{flex-wrap:wrap;gap:8px}
+.liveQ small{color:#53687c;line-height:1.6}
+.liveQ .lqStats{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:18px 0}
+.liveQ .lqStats button{text-align:left;padding:12px;background:#f3f6fa;color:#35546b;border:1px solid transparent}
+.liveQ .lqStats button[aria-pressed=true]{background:#e8f7f4;border-color:#138674;color:#076454}
+.lqStats b{display:block;font-size:24px;margin-top:6px}
+.lqStats button:nth-child(2) b,.liveQ [role=alert]{color:#b23817}
+.lqRow{display:grid;grid-template-columns:1.35fr 1fr 2fr 100px;gap:14px;align-items:center;border-top:1px solid #dee7ef;padding:16px 0;font-size:14px;line-height:1.7;overflow-wrap:anywhere}
+.lqRow small{display:block;margin-top:3px}
+.lqRow span{display:inline-block;font-size:12px;font-weight:700;border-radius:6px;padding:2px 9px;background:#eef2f8;color:#466077}
+.lqRow span[data-status=점검]{color:#a4360b;background:#fff0e2}
+.lqRow span[data-status=정상]{color:#116746;background:#dcf6ed}
+.lqEdit{background:#f3f7fa;padding:16px;border-radius:12px;margin:12px 0;font-size:14px}
+.lqEdit .fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:14px;gap:12px}
+.lqEdit .fields label,.lqEdit .fields select,.lqEdit .fields input{width:100%;min-width:0;box-sizing:border-box}
+.liveQ [role=status]{color:#096851;margin:8px 0}
+@media(max-width:850px){.lqRow{grid-template-columns:2fr 1fr}.lqEdit .fields{grid-template-columns:1fr 1fr}.liveQ .lqStats button{padding:8px 4px;text-align:center;font-size:12px}.liveQ .lqStats{gap:4px}.lqStats b{font-size:18px}}
+@media(max-width:520px){.lqEdit .fields{grid-template-columns:1fr}}

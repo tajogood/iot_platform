@@ -326,3 +326,10 @@ CREATE TABLE IF NOT EXISTS alarm_policies (
     site_id text NOT NULL, name text NOT NULL, config jsonb NOT NULL,
     since_ts timestamptz, UNIQUE(site_id,name)
 );
+
+CREATE TABLE IF NOT EXISTS live_quality_limits (
+    site_id text NOT NULL, point_id text NOT NULL, revision bigint NOT NULL,
+    config jsonb NOT NULL, version bigint NOT NULL DEFAULT 1,
+    PRIMARY KEY(site_id,point_id),
+    FOREIGN KEY(site_id,point_id) REFERENCES points ON DELETE CASCADE
+);

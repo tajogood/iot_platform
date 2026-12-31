@@ -2,12 +2,15 @@
 import logging
 from datetime import datetime, timezone
 
-from fastapi import HTTPException, Response
+from fastapi import HTTPException, Response, Depends
+from pydantic import Field
+from psycopg.types.json import Jsonb
+from contracts import Strict
 from starlette.concurrency import run_in_threadpool
 
 from server.ingest import connect
 from server.inventory import layout, asset_key
-from server.registry import manage
+from server.registry import manage, admin, get, log
 from transport import SITE
 
 CHANNELS = {
@@ -131,3 +134,67 @@ def diagnostics(response: Response, point_id: str | None = None, gateway_id: str
         broker_error = subscriber.describe()["errors"].get(point["spec"].get("topic"))
     return dict(point=point, history=history, errors=errors, alerts=alerts, events=events,
                 broker_error=broker_error, now=datetime.now(timezone.utc))
+
+
+class LiveLimits(Strict):
+    revision: int
+    version: int = Field(ge=0)
+    low: float | None
+    high: float | None
+    jump: float | None = Field(gt=0)
+    flat: int | None = Field(ge=3,le=30)
+    peer: str | None = Field(max_length=150)
+    delta: float | None = Field(gt=0)
+
+
+@manage.get("/sensors/live-quality")
+def live_quality(response: Response):
+    """Only expose the last 30 original samples since the current revision."""
+    response.headers["Cache-Control"]="no-store"
+    with connect() as db:
+        points=db.execute("""
+            SELECT p.point_id,p.name,p.state,p.revision,p.spec->>'unit' AS unit,
+              coalesce(p.spec->>'gateway_id','gw-01') AS gateway,
+              CASE WHEN p.source='contact' THEN 60 ELSE (p.spec->>'interval_s')::int END AS period,c.effective_at AS since,
+              p.spec->'low' AS low,p.spec->'high' AS high,p.spec->'max_change' AS jump,
+              g.enabled,coalesce(l.version,0) AS version,
+              CASE WHEN l.revision=p.revision THEN l.config END AS config,
+              coalesce(h.samples,'[]'::jsonb) AS samples
+            FROM points p JOIN point_configs c USING(revision)
+            LEFT JOIN push_gateways g ON g.site_id=p.site_id AND g.gateway_id=p.spec->>'gateway_id'
+            LEFT JOIN live_quality_limits l ON l.site_id=p.site_id AND l.point_id=p.point_id
+            LEFT JOIN LATERAL (
+                SELECT jsonb_agg(r ORDER BY r.ts DESC) AS samples FROM (
+                    SELECT ts,value,quality FROM readings
+                    WHERE site_id=p.site_id AND point_id=p.point_id AND ts>=c.effective_at
+                    AND p.state='operating' ORDER BY ts DESC LIMIT 30
+                ) r
+            ) h ON true WHERE p.site_id=%s ORDER BY p.name""",(SITE,)).fetchall()
+        return dict(points=points,now=datetime.now(timezone.utc))
+
+
+@manage.put("/sensors/live-quality/{pid}")
+def save_live_limits(pid:str, item:LiveLimits, actor=Depends(admin)):
+    with connect() as db:
+        p=get(db,pid,True)
+        if p["revision"]!=item.revision or p["state"]!="operating":
+            raise HTTPException(409,"센서 설정이 바뀌었습니다. 새로고침하세요.")
+        if p["spec"]["unit"]=="bool" or (item.low is not None and item.high is not None and item.low>=item.high):
+            raise HTTPException(422,"센서 단위와 허용 범위를 확인하세요.")
+        if (item.peer is None)!=(item.delta is None):
+            raise HTTPException(422,"비교 센서와 허용 편차를 함께 입력하세요.")
+        if item.peer is not None:
+            peer=get(db,item.peer)
+            if item.peer==pid or peer["state"]!="operating" or peer["spec"]["unit"]!=p["spec"]["unit"]:
+                raise HTTPException(422,"같은 단위의 다른 운영 센서를 선택하세요.")
+        config=item.model_dump(exclude={"revision","version"})
+        previous=db.execute("""SELECT version FROM live_quality_limits
+            WHERE site_id=%s AND point_id=%s""",(SITE,pid)).fetchone()
+        if (previous["version"] if previous else 0)!=item.version:
+            raise HTTPException(409,"다른 사용자가 기준을 변경했습니다. 새로고침하세요.")
+        db.execute("""INSERT INTO live_quality_limits(site_id,point_id,revision,config)
+            VALUES(%s,%s,%s,%s) ON CONFLICT(site_id,point_id) DO UPDATE
+            SET revision=excluded.revision,config=excluded.config,version=live_quality_limits.version+1""",
+            (SITE,pid,item.revision,Jsonb(config)))
+        log(db,pid,actor,"실시간 품질 기준 변경",config)
+        return {"version":item.version+1}

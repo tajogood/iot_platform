@@ -1,3 +1,4 @@
+import {LiveQuality} from './LiveQuality'
 import { Board } from './Board'
 import { Inventory } from './Inventory'
 import { Monitor } from './Monitor'
@@ -144,7 +145,7 @@ function App() {
             {tab === 10 ? '현황으로 복귀' : '시연 모드'}
           </button>
         </div>
-        {tab === 14 ? <Board/> : tab === 13 ? <Inventory/> : tab === 12 ? <Monitor/> : tab === 11 ? <Gateways/> : tab === 10 ? (
+        {tab === 7 ? <LiveQuality reports={<Live tab={7}/>}/> : tab === 14 ? <Board/> : tab === 13 ? <Inventory/> : tab === 12 ? <Monitor/> : tab === 11 ? <Gateways/> : tab === 10 ? (
           <>
             <div className="demoNote">시연 전용 · 가상 전시관 4개 공간 · 수집 기록과 분리됨</div>
             <Showcase />
