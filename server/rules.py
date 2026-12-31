@@ -1,5 +1,6 @@
 """Evaluate committed original signals. No equipment control path."""
 from server import ops
+from server.alarm_policy import evaluate_policies
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
@@ -13,6 +14,7 @@ from transport import SITE, GATEWAY, CONTACT
 
 CUSTOM = {"upper":"센서 상한 초과","lower":"센서 하한 미달"}
 TITLES = {
+    "compound": "복합 조건 충족",
     **CUSTOM,
     "hvac": "운영 시간 외에 냉난방이 켜져 있습니다",
     "power": "같은 요일과 시간대보다 전력을 많이 사용합니다",
@@ -47,11 +49,12 @@ def signal(db, code, target, active, now, detail):
     if active:
         row=db.execute("""INSERT INTO alerts(site_id,code,target,title,opened_at,detail)
             VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING id""",
-            (SITE,code,target,TITLES[code],now,Jsonb(detail))).fetchone()
+            (SITE,code,target,(detail["name"] if code=="compound" else TITLES[code]),now,Jsonb(detail))).fetchone()
         if row:
             aid=row["id"]
-            record_action(db,aid,"open",TITLES[code],now)
-            db.execute("""INSERT INTO notification_jobs(alert_id,tier,due)
+            record_action(db,aid,"open",(detail["name"] if code=="compound" else TITLES[code]),now)
+            if code!="compound":
+                db.execute("""INSERT INTO notification_jobs(alert_id,tier,due)
                 VALUES (%s,1,%s),(%s,2,%s)""",(aid,now,aid,now+timedelta(minutes=15)))
     else:
         row=db.execute("""UPDATE alerts SET recovered_at=%s WHERE site_id=%s AND code=%s
@@ -221,6 +224,7 @@ def cycle(db,now,watch=True):
             evaluate(db,event,p["spec"],rules,now,limits.get(p["point_id"]))
     if watch:
         watchdog(db,now,rules,points.values())
+        evaluate_policies(db,now,points,signal)
     return len(jobs)
 
 

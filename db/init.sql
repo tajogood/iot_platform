@@ -320,3 +320,9 @@ CREATE TABLE IF NOT EXISTS profile_devices (
     revision bigint NOT NULL, config jsonb NOT NULL, digest text, created_at timestamptz DEFAULT clock_timestamp(),
     PRIMARY KEY(site_id,prefix), FOREIGN KEY(site_id,profile_id) REFERENCES device_profiles(site_id,id)
 );
+
+CREATE TABLE IF NOT EXISTS alarm_policies (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    site_id text NOT NULL, name text NOT NULL, config jsonb NOT NULL,
+    since_ts timestamptz, UNIQUE(site_id,name)
+);

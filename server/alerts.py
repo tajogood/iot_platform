@@ -101,6 +101,7 @@ def alerts(include_closed:bool=False,limit:int=Query(100,ge=1,le=500)):
 
 
 @views.get("/alerts/{aid}")
+@manage.get("/sensors/alarm-events/{aid}")
 def detail(aid:int):
     with connect() as db:
         row=db.execute("SELECT * FROM alerts WHERE site_id=%s AND id=%s",(SITE,aid)).fetchone()
@@ -155,7 +156,7 @@ def dispatch(db,now,send=email):
     error=sent=None
     attempts=job["attempts"]
     due=job["due"]
-    if job["stage"]!="open" or (job["code"] in CUSTOM and job["recovered_at"] is not None):
+    if job["stage"]!="open" or (job["code"] in (set(CUSTOM)|{"compound"}) and job["recovered_at"] is not None):
         status="cancelled"
     elif os.getenv("ENABLE_DEMO_EMAIL")!="yes":
         status="disabled"

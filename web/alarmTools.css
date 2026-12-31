@@ -1,0 +1,13 @@
+.apStats{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px;margin:18px 0}
+.apStats div,.apBox,.apLog{padding:15px;background:#f2f6fb;border:1px solid #dae5ef;border-radius:12px;color:#28465c;font-size:14px}
+.apStats b{display:block;font-size:24px;margin-top:5px}
+.apStats div:first-child b{color:#b52c26}
+.apBox,.apLog{margin:12px 0;line-height:1.6}
+.apRule{background:white;border-radius:9px;padding:12px;margin:8px 0}
+.apLog p{border-top:1px solid #dbe5ee;padding:8px 0;margin:4px 0;overflow-wrap:anywhere}
+.alerts .apLevel{display:inline-block;margin-right:8px;border-radius:6px;padding:4px 7px;background:#e2edfd;color:#195084;font-size:12px;font-style:normal;font-weight:700}
+.apLevel[data-level=긴급]{color:#a11e1e;background:#ffe5e5}
+.apLevel[data-level=경고]{color:#8a4808;background:#ffedcd}
+.alerts .apReminder{background:#fff1df;color:#8d4309;padding:12px;border-radius:8px}
+.alerts .alert-tools input,.alerts .alert-tools select{width:auto;max-width:100%;padding:9px;border:1px solid #cfdfeb;border-radius:8px}
+.alerts .apBox select{max-width:100%}
