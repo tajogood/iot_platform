@@ -346,3 +346,21 @@ ALTER TABLE console_users ADD COLUMN IF NOT EXISTS facilities bigint[];
 ALTER TABLE console_users ADD COLUMN IF NOT EXISTS can_control boolean NOT NULL DEFAULT false;
 ALTER TABLE console_users ADD COLUMN IF NOT EXISTS enabled boolean NOT NULL DEFAULT true;
 ALTER TABLE console_users ADD COLUMN IF NOT EXISTS access_version uuid NOT NULL DEFAULT gen_random_uuid();
+
+CREATE TABLE IF NOT EXISTS tenant_policy (
+    site_id text NOT NULL, customer_id bigint NOT NULL, enabled boolean NOT NULL,
+    sensor_limit integer NOT NULL, history_days integer NOT NULL,
+    version uuid NOT NULL DEFAULT gen_random_uuid(),
+    PRIMARY KEY(site_id,customer_id),
+    FOREIGN KEY(site_id,customer_id) REFERENCES inventory_nodes(site_id,id)
+);
+ALTER TABLE console_users ADD COLUMN IF NOT EXISTS tenant_id bigint;
+ALTER TABLE console_users ADD COLUMN IF NOT EXISTS tenant_manager boolean NOT NULL DEFAULT false;
+
+CREATE OR REPLACE VIEW tenant_points AS
+SELECT p.site_id,p.point_id,f.parent_id AS customer_id FROM points p
+JOIN inventory_assignments a ON a.site_id=p.site_id AND a.asset=CASE
+    WHEN p.spec->>'gateway_id' IN ('_mqtt','_direct') THEN 'sensor:'||p.point_id
+    ELSE 'gateway:'||coalesce(p.spec->>'gateway_id','gw-01') END
+JOIN inventory_nodes z ON z.site_id=a.site_id AND z.id=a.zone_id AND z.depth=3
+JOIN inventory_nodes f ON f.site_id=z.site_id AND f.id=z.parent_id AND f.depth=2;

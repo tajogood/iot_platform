@@ -86,15 +86,16 @@ def customer_page():
 
 
 def scope(db,x_customer_id,x_customer_key):
-    account=db.execute("""SELECT r.digest,r.dashboard,r.dashboard_revision,r.customer_id,n.name FROM customer_readers r
+    account=db.execute("""SELECT r.digest,r.dashboard,r.dashboard_revision,r.customer_id,n.name,tp.history_days FROM customer_readers r
         JOIN inventory_nodes n ON n.site_id=r.site_id AND n.id=r.customer_id AND n.depth=1
-        WHERE r.site_id=%s AND r.username=%s AND r.digest IS NOT NULL""",
+        LEFT JOIN tenant_policy tp ON tp.site_id=r.site_id AND tp.customer_id=r.customer_id
+        WHERE coalesce(tp.enabled,true) AND r.site_id=%s AND r.username=%s AND r.digest IS NOT NULL""",
         (SITE,x_customer_id)).fetchone()
     if not account or not x_customer_key or not hmac.compare_digest(account["digest"],digest(x_customer_key)):
         raise HTTPException(401,"고객 계정 ID와 접속 키를 확인하세요")
     points=db.execute("""SELECT p.point_id,p.name,p.state,p.spec->>'unit' AS unit,
         (p.spec->>'interval_s')::int AS period,z.name AS zone,f.name AS facility,
-        f.id AS facility_id,z.id AS zone_id,a.visible_from,
+        f.id AS facility_id,z.id AS zone_id,greatest(a.visible_from,now()-make_interval(days=>%s)) AS visible_from,
         r.ts,r.value,r.quality,r.received_at
         FROM inventory_nodes f JOIN inventory_nodes z ON z.site_id=f.site_id AND z.parent_id=f.id AND z.depth=3
         JOIN inventory_assignments a ON a.site_id=z.site_id AND a.zone_id=z.id
@@ -102,10 +103,10 @@ def scope(db,x_customer_id,x_customer_key):
             WHEN p.spec->>'gateway_id' IN ('_mqtt','_direct') THEN 'sensor:'||p.point_id
             ELSE 'gateway:'||coalesce(p.spec->>'gateway_id','gw-01') END
         LEFT JOIN LATERAL (SELECT ts,value,quality,received_at FROM readings
-            WHERE site_id=p.site_id AND point_id=p.point_id AND ts>=a.visible_from
+            WHERE site_id=p.site_id AND point_id=p.point_id AND ts>=greatest(a.visible_from,now()-make_interval(days=>%s))
             AND received_at>=a.visible_from ORDER BY ts DESC LIMIT 1) r ON true
         WHERE f.site_id=%s AND f.depth=2 AND f.parent_id=%s ORDER BY f.name,z.name,p.name""",
-        (SITE,account["customer_id"])).fetchall()
+        (account["history_days"],account["history_days"],SITE,account["customer_id"])).fetchall()
     return account,points
 
 

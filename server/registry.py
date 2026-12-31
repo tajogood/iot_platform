@@ -111,6 +111,10 @@ def record(db,spec,state,actor,reason,create=False):
         db.execute(query,(SITE,pid,spec.name,spec.source,spec.address,rev,data,state))
     except UniqueViolation:
         raise HTTPException(409,"포인트 ID, 이름 또는 통신 주소 중복")
+    from server.tenants import check_limit
+    owner=db.execute("SELECT customer_id FROM tenant_points WHERE site_id=%s AND point_id=%s",(SITE,pid)).fetchone()
+    if owner:
+        check_limit(db,owner["customer_id"])
     # Never carry a pending timer across tests, maintenance, or a remapped sensor.
     db.execute("DELETE FROM rule_progress WHERE site_id=%s AND target=%s",(SITE,pid))
     log(db,pid,actor,reason,{"revision":rev,"state":state})

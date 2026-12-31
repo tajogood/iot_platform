@@ -146,4 +146,8 @@ def move(item:Move,actor=Depends(admin)):
             log(db,"@inventory",actor,"장비 배치",dict(key=a.key,name=current["name"],
                 origin=zones.get(current["zone_id"],"미배정"),destination=zones.get(item.zone_id,"미배정")))
             moved+=1
+        if moved:
+            from server.tenants import check_limit
+            db.execute("SELECT pg_advisory_xact_lock(317001)")
+            check_limit(db,owners.get(item.zone_id))
         return {"moved":moved}
