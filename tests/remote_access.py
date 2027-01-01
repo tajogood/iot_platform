@@ -15,6 +15,7 @@ from gateway.remote import Agent, VERSION
 from server.gateways import inbound, digest
 from server.ingest import connect, Receiver
 from server.registry import manage
+from server import profiles
 from transport import SITE, GATEWAY, STATUS, CONFIG
 
 
@@ -25,7 +26,7 @@ def run(folder):
     with connect() as db:
         if db.execute("SELECT 1 FROM pg_tables WHERE schemaname='public'").fetchone():
             raise RuntimeError("empty test database required")
-        for name in ("points","point_configs","rule_progress","console_users","push_gateways","push_queue_status","agent_jobs","gateway_status","device_history"):
+        for name in ("device_profiles","profile_devices","points","point_configs","rule_progress","console_users","push_gateways","push_queue_status","agent_jobs","gateway_status","device_history"):
             db.execute(re.search(r"CREATE TABLE IF NOT EXISTS "+name+r"\s*\(.*?\);",sql,re.S).group())
         db.execute("CREATE TABLE tenant_points(site_id text,point_id text,customer_id int)")
         db.execute("ALTER TABLE agent_jobs ADD COLUMN IF NOT EXISTS target text")
@@ -81,6 +82,37 @@ def run(folder):
     assert inputs(buses,True)[2]["edge"]["function"]==3
     assert len(inputs({"meter-b":"modbus"}))==2
     assert len(inputs())==1
+    inputs(buses,True)
+    base="/api/v1/manage/sensors/profiles"
+    def post(path,body,status=200):
+        res=c.post(base+path,headers=headers,json=body)
+        assert res.status_code==status,res.text
+        return res.json()
+    profile=dict(manufacturer="Example",model="TH",protocol="edge-rtu",interval_s=30,
+                 metrics=[dict(code="temp",label="Temp",register=17,function=3,unit="degC",conversion=dict(factor=0.1)),
+                          dict(code="rh",label="Humidity",register=65535,unit="%")])
+    assert post("/preview",dict(profile=profile,sample='{"17":235,"65535":60}'))[0]["value"]==23.5
+    post("/preview",dict(profile=profile,sample='{"17":-1,"65535":60}'),422)
+    saved=post("",profile)
+    assert c.get(base,headers=headers).json()["gateways"][0]["links"]==buses
+    path_id="/"+str(saved["id"])
+    row=dict(gateway_id="gw-02",link="line1",device=8,name="Room",prefix="site.b.c")
+    post(path_id+"/deploy",dict(row,link="meter-b",revision=1),422)
+    group=dict(revision=1,testing=True,items=[row,dict(row,name="Other",prefix="site.b.d")])
+    assert post(path_id+"/batch",dict(group,commit=True))["errors"]
+    group["items"][1]["device"]=9
+    assert post(path_id+"/batch",group)["count"]==4
+    assert post(path_id+"/batch",dict(group,commit=True))["registered"]
+    mapped={r["point_id"]:r["edge"] for r in inputs(buses,True)}
+    assert mapped["site.b.c.temp"]["multiplier"]==0.1 and mapped["site.b.d.rh"]["device"]==9
+    assert mapped["site.b.c.temp"]["function"]==3 and mapped["site.b.d.rh"]["channel"]==65535
+    tcp=dict(profile,protocol="edge-modbus",model="TCP")
+    post("",tcp,422)
+    tcp["metrics"]=[dict(profile["metrics"][0],function=4)]
+    tid=post("",tcp)["id"]
+    post(f"/{tid}/deploy",dict(row,revision=1,prefix="site.c.e",name="Tcp",link="meter-b",testing=True))
+    assert any(r["point_id"]=="site.c.e.temp" and r["edge"]["link"]=="meter-b" for r in inputs(buses,True))
+    print("Modbus TCP/RTU profile preview, deployment and batch validation passed")
     print("RTU validation and driver filtering passed")
     print("Gateway link registration and legacy filtering passed")
     with connect() as db:

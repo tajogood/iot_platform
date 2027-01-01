@@ -3,13 +3,14 @@ import * as React from 'react'
 import {useState} from 'react'
 import './profiles.css'
 
-type Metric={code:string,label:string,unit:string,path:string,register:number,
+type Metric={code:string,label:string,unit:string,path:string,register:number,function?:number,data_type?:string,
   conversion:{operation:string,operand:string,factor:number,offset:number}}
 type Definition={manufacturer:string,model:string,protocol:string,interval_s:number,metrics:Metric[]}
 type Profile={id:number,revision:number,config:Definition}
 type Device={prefix:string,name:string,manufacturer:string,model:string,revision:number,protocol:string,count:number}
-type Catalog={profiles:Profile[],devices:Device[]}
-const protocols:Record<string,string>={http:'HTTP PUSH',mqtt:'외부 MQTT',modbus:'모의 Modbus TCP'}
+type Gateway={gateway_id:string,name:string,links?:Record<string,string>}
+type Catalog={gateways?:Gateway[],profiles:Profile[],devices:Device[]}
+const protocols:Record<string,string>={http:'HTTP PUSH',mqtt:'외부 MQTT',modbus:'모의 Modbus TCP','edge-modbus':'현장 Modbus TCP','edge-rtu':'현장 Modbus RTU · RS-485'}
 const operations:Record<string,string>={value:'원본',add:'더하기',subtract:'빼기',multiply:'곱하기',divide:'나누기'}
 const units=['degC','%','ppm','kW','kWh','bool','ug/m3','m3','count']
 const metric=(code='',label='',unit='degC',path='',register=0):Metric=>({
@@ -18,6 +19,24 @@ const initial=():Definition=>({manufacturer:'',model:'',protocol:'http',interval
   metric('temp','온도','degC','env.temp'),metric('rh','습도','%','env.rh',1)]})
 const base='sensors/profiles'
 const example='{"env":{"temp":23.5,"rh":62}}'
+
+const field=(protocol:string)=>protocol==='edge-modbus'||protocol==='edge-rtu'
+function Connection({gateways,protocol}:{gateways:Gateway[],protocol:string}){
+  const [gid,choose]=useState('')
+  const rtu=protocol==='edge-rtu'
+  const links=Object.entries(gateways.find(g=>g.gateway_id===gid)?.links||{}).filter(([,driver])=>driver===(rtu?'rtu':'modbus'))
+  return <>
+    <label>현장 게이트웨이<select name="gateway_id" required value={gid} onChange={e=>choose(e.target.value)}>
+      <option value="">게이트웨이 선택</option>
+      {gateways.map(g=><option key={g.gateway_id} value={g.gateway_id}>{g.name} · {g.gateway_id}</option>)}
+    </select></label>
+    <label>{rtu?'RS-485 회선':'TCP 장비'}<select name="link" key={gid} required={rtu} disabled={!gid}>
+      <option value="">{rtu?'회선 선택':'기본 장비'}</option>
+      {links.map(([id])=><option key={id}>{id}</option>)}
+    </select>{gid&&rtu&&!links.length&&<small>현장 콘솔에서 회선을 추가하고 다음 상태 보고 후 목록을 갱신하세요.</small>}</label>
+    <label>장치 번호 (1~247)<input type="number" required min={1} max={247} name="unitId" defaultValue={1}/></label>
+  </>
+}
 
 export function Profiles({api,refresh}:{api:(path:string,method?:string,body?:any)=>Promise<any>,refresh:()=>void}){
   const [batch,bulk]=useState<Profile>()
@@ -30,7 +49,8 @@ export function Profiles({api,refresh}:{api:(path:string,method?:string,body?:an
   const [result,display]=useState<string>('')
   const [busy,lock]=useState(false),[error,fail]=useState(''),[message,notify]=useState('')
   const [issued,issue]=useState<{prefix:string,token:string}>()
-  const modbus=draft.protocol==='modbus'
+  const onsite=field(draft.protocol)
+  const modbus=onsite||draft.protocol==='modbus'
   async function run(fn:()=>Promise<void>){
     lock(true);fail('');notify('')
     try{await fn()}catch(e){fail((e as Error).message)}finally{lock(false)}
@@ -38,7 +58,7 @@ export function Profiles({api,refresh}:{api:(path:string,method?:string,body?:an
   async function reload(){load(await api(base))}
   function open(p:Profile|null){
     edit(p);set(p?.config||initial());choose(undefined);display('');notify('');fail('')
-    sample(p?.config.protocol==='modbus'?'{"0":235,"1":62}':example)
+    sample(p&&field(p.config.protocol)?JSON.stringify(Object.fromEntries(p.config.metrics.map(m=>[m.register,10]))):p?.config.protocol==='modbus'?'{"0":235,"1":62}':example)
   }
   function patch(v:Partial<Definition>){set({...draft,...v});display('')}
   function update(i:number,v:Partial<Metric>){
@@ -56,6 +76,7 @@ export function Profiles({api,refresh}:{api:(path:string,method?:string,body?:an
   async function deploy(form:HTMLFormElement,p:Profile){
     const f=new FormData(form),prefix=String(f.get('prefix')).trim()
     const r=await api(base+'/'+p.id+'/deploy','POST',{prefix,name:f.get('device'),serial:f.get('serial'),
+      ...(field(p.config.protocol)?{gateway_id:f.get('gateway_id'),link:f.get('link')||'',device:Number(f.get('unitId'))}:{}),
       revision:p.revision,address:Number(f.get('address')||10),topic:f.get('topic')||'',testing:f.has('testing')})
     if(r.token)issue({prefix,token:r.token})
     notify(r.points.length+'개 항목 등록 완료 · '+(f.has('testing')?'시험 중':'등록 대기'))
@@ -109,13 +130,13 @@ export function Profiles({api,refresh}:{api:(path:string,method?:string,body?:an
         <label>모델명<input required maxLength={50} value={draft.model} onChange={e=>patch({model:e.target.value})}/></label>
         <label>프로파일 통신<select value={draft.protocol} onChange={e=>{
           const protocol=e.target.value
-          sample(protocol==='modbus'?'{"0":235,"1":62}':example)
-          patch({protocol,metrics:draft.metrics.map(m=>protocol==='modbus'?{...m,path:'value',conversion:{
-            factor:Math.abs(m.conversion.factor),offset:0,operation:'value',operand:''}}:m)})
+          sample(field(protocol)?JSON.stringify(Object.fromEntries(draft.metrics.map(m=>[m.register,10]))):protocol==='modbus'?'{"0":235,"1":62}':example)
+          patch({protocol,metrics:draft.metrics.map(m=>protocol==='modbus'||field(protocol)?{...m,function:4,path:'value',conversion:{
+            factor:Math.abs(m.conversion.factor),offset:0,operation:'value',operand:''}}:{...m,function:4})})
         }}>{Object.entries(protocols).map(([k,v])=><option value={k} key={k}>{v}</option>)}</select></label>
         <label>측정 주기 (초)<input type="number" required min={1} max={3600} defaultValue={draft.interval_s} onChange={e=>patch({interval_s:+e.target.value})}/></label>
       </div>
-      <div>{modbus?'기준 주소에 상대 주소를 더합니다. 모의 장비의 단위 규칙과 양수 배율을 사용하세요.':
+      <div>{onsite?'장비 매뉴얼의 0 기준 주소를 입력하세요. 원본은 부호 없는 16비트 정수(UINT16)이며 양수 배율을 곱합니다.':modbus?'기준 주소에 상대 주소를 더합니다. 모의 장비의 단위 규칙과 양수 배율을 사용하세요.':
         '먼저 두 JSON 경로의 값을 연산합니다. 결과에 배율을 곱하고 보정값을 더합니다.'}</div>
       {draft.metrics.map((m,i)=>{
         const c=m.conversion
@@ -128,20 +149,22 @@ export function Profiles({api,refresh}:{api:(path:string,method?:string,body?:an
             <label>항목명<input required maxLength={36} value={m.label} onChange={e=>update(i,{label:e.target.value})}/></label>
             <label>결과 단위<select value={m.unit} onChange={e=>update(i,{unit:e.target.value,...(e.target.value==='bool'?{conversion:metric().conversion}:{})})}>
               {units.map(u=><option key={u}>{u}</option>)}</select></label>
-            {modbus?<label>상대 주소<input type="number" min={0} max={999} required value={m.register} onChange={e=>update(i,{register:+e.target.value})}/></label>:
+            {onsite&&<label>읽기 방식<select value={m.function??4} disabled={draft.protocol!=='edge-rtu'} onChange={e=>update(i,{function:+e.target.value})}>
+              <option value={4}>FC04 · 입력</option>{draft.protocol==='edge-rtu'&&<option value={3}>FC03 · 보유</option>}</select></label>}
+            {modbus?<label>{onsite?'레지스터 주소':'상대 주소'}<input type="number" min={0} max={onsite?65535:999} required value={m.register} onChange={e=>update(i,{register:+e.target.value})}/></label>:
               <label>원본 경로<input required maxLength={120} value={m.path} onChange={e=>update(i,{path:e.target.value})}/></label>}
             {!modbus&&m.unit!=='bool'&&<>
               <label>연산<select value={c.operation} onChange={e=>convert({operation:e.target.value,operand:''})}>
                 {Object.entries(operations).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
               {c.operation!=='value'&&<label>두 번째 경로<input required value={c.operand} onChange={e=>convert({operand:e.target.value})}/></label>}
             </>}
-            {m.unit!=='bool'&&<label>배율<input required type="number" step="any" defaultValue={c.factor} onChange={e=>convert({factor:+e.target.value})}/></label>}
+            {m.unit!=='bool'&&<label>배율<input required type="number" step="any" min={modbus?0:undefined} defaultValue={c.factor} onChange={e=>convert({factor:+e.target.value})}/></label>}
             {!modbus&&m.unit!=='bool'&&<label>보정값<input required type="number" step="any" defaultValue={c.offset} onChange={e=>convert({offset:+e.target.value})}/></label>}
           </div>
         </div>
       })}
       <button type="button" disabled={draft.metrics.length>=32} onClick={()=>patch({metrics:[...draft.metrics,metric('','','degC','value',draft.metrics.length)]})}>+ 측정 항목</button>
-      <label>시험 JSON{modbus?' · 상대 주소별 원본값':''}<textarea rows={3} maxLength={65536} value={raw} onChange={e=>{sample(e.target.value);display('')}}/></label>
+      <label>시험 JSON{onsite?' · 레지스터 주소별 원본값':modbus?' · 상대 주소별 원본값':''}<textarea rows={3} maxLength={65536} value={raw} onChange={e=>{sample(e.target.value);display('')}}/></label>
       {result&&<div className="converted">{result}</div>}
       <button value="test">변환 시험</button><button value="save">프로파일 저장</button>
       <button type="button" onClick={()=>{edit(undefined);fail('')}}>작성 취소</button>
@@ -149,15 +172,18 @@ export function Profiles({api,refresh}:{api:(path:string,method?:string,body?:an
     </form>}
     {selected&&<form onSubmit={e=>{e.preventDefault();const form=e.currentTarget;void run(()=>deploy(form,selected))}}>
       <b>{selected.config.manufacturer} · {selected.config.model}　v{selected.revision}</b>
+      {field(selected.config.protocol)&&<div className="converted">{protocols[selected.config.protocol]} · {selected.config.interval_s}초 · UINT16
+        {selected.config.metrics.map(m=><div key={m.code}>{m.label} · FC0{m.function??4} / {m.register} × {m.conversion.factor} {m.unit}</div>)}</div>}
       <div>{selected.config.metrics.map(m=>m.code+' ('+m.unit+')').join(' · ')}</div>
       <div className="profileGrid">
         <label>장비 ID (3구간)<input name="prefix" required placeholder="farm.house1.env" maxLength={110}/></label>
         <label>장비 표시명<input required maxLength={40} name="device"/></label>
+        {field(selected.config.protocol)&&<Connection gateways={catalog.gateways||[]} protocol={selected.config.protocol}/>}
         <label>일련번호<input maxLength={100} name="serial"/></label>
         {selected.config.protocol==='mqtt'&&<label>장비 토픽<input required name="topic" maxLength={256}/></label>}
         {selected.config.protocol==='modbus'&&<label>기준 주소<input required type="number" min={10} max={1009} name="address" defaultValue={10}/></label>}
       </div>
-      <label><input type="checkbox" name="testing"/> 등록과 동시에 시험 수집 시작</label>
+      <label><input type="checkbox" name="testing" defaultChecked={field(selected.config.protocol)}/> 등록과 동시에 시험 수집 시작</label>
       <button value="save" disabled={busy}>장비 및 항목 등록</button>
       <button type="button" disabled={busy} onClick={()=>{choose(undefined);fail('')}}>등록 취소</button>
     </form>}

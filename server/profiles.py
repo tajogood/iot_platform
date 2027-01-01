@@ -26,19 +26,24 @@ BASE="/sensors/profiles"
 BAD=(ValueError,TypeError,KeyError,OverflowError,RecursionError)
 
 
+FIELD={"edge-modbus":"modbus","edge-rtu":"rtu"}
+
+
 class Metric(Strict):
     code: str = Field(pattern=r"^[a-z][a-z0-9_]{0,29}$")
     label: str = Field(min_length=1,max_length=36)
     unit: Literal["degC","kW","kWh","bool","ppm","%","ug/m3","m3","count"]
     path: str = Field(default="value",max_length=120,pattern=r"^[^\s.]+(\.[^\s.]+){0,7}$")
-    register: int = Field(default=0,ge=0,le=999)
+    register: int = Field(default=0,ge=0,le=65535)
+    function: Literal[3,4] = 4
+    data_type: Literal["uint16"] = "uint16"
     conversion: Conversion = Field(default_factory=Conversion)
 
 
 class Profile(Strict):
     manufacturer: str = Field(min_length=1,max_length=40)
     model: str = Field(min_length=1,max_length=50)
-    protocol: Literal["http","mqtt","modbus"]
+    protocol: Literal["http","mqtt","modbus","edge-rtu","edge-modbus"]
     interval_s: int = Field(ge=1,le=3600)
     metrics: list[Metric] = Field(min_length=1,max_length=32)
 
@@ -50,6 +55,9 @@ class Deployment(Strict):
     serial: str = Field(default="",max_length=100)
     topic: str = Field(default="",max_length=256)
     address: int = Field(default=10,ge=10,le=1009)
+    gateway_id: str = Field(default="",max_length=48)
+    link: str = Field(default="",max_length=32)
+    device: int = Field(default=1,ge=1,le=247)
     testing: bool = False
 
 
@@ -59,15 +67,19 @@ class Preview(Strict):
 
 
 def validate(p):
-    for field in ["code","label"]+(["register"] if p.protocol=="modbus" else []):
+    for field in ["code","label"]+(["register"] if p.protocol=="modbus" or p.protocol in FIELD else []):
         if len({getattr(m,field) for m in p.metrics})!=len(p.metrics):
             raise HTTPException(422,"항목 코드, 이름 또는 레지스터가 중복되었습니다")
     for m in p.metrics:
+        if m.function==3 and p.protocol!="edge-rtu":
+            raise HTTPException(422,"FC03은 현장 RTU만 지원합니다")
+        if p.protocol=="modbus" and m.register>999:
+            raise HTTPException(422,"모의 상대 주소는 0~999입니다")
         rule=m.conversion
         if m.unit=="bool" and rule!=Conversion():
             raise HTTPException(422,"접점은 배율 1, 보정 0만 허용됩니다")
-        if p.protocol=="modbus" and (rule.factor<=0 or rule.offset or rule.operation!="value"):
-            raise HTTPException(422,"모의 Modbus는 양수 배율만 지원합니다")
+        if (p.protocol=="modbus" or p.protocol in FIELD) and (rule.factor<=0 or rule.offset or rule.operation!="value"):
+            raise HTTPException(422,"Modbus는 양수 배율만 지원합니다")
 
 
 def mapping(m):
@@ -85,8 +97,11 @@ def preview(item:Preview):
     results=[]
     for m in p.metrics:
         try:
-            if p.protocol=="modbus":
-                value=number_at(data,str(m.register))*m.conversion.factor
+            if p.protocol=="modbus" or p.protocol in FIELD:
+                raw=number_at(data,str(m.register))
+                if p.protocol in FIELD and (not 0<=raw<=65535 or raw!=int(raw)):
+                    raise HTTPException(422,m.label+" · 원본값은 0~65535 정수입니다")
+                value=raw*m.conversion.factor
                 if not math.isfinite(value):
                     raise ValueError()
             else:
@@ -107,7 +122,10 @@ def listing(response:Response):
             config->>'model' AS model,config->>'manufacturer' AS manufacturer,
             jsonb_array_length(config->'metrics') AS count FROM profile_devices
             WHERE site_id=%s ORDER BY created_at DESC""",(SITE,)).fetchall()
-        return dict(profiles=profiles,devices=deployed)
+        gateways=db.execute("""SELECT g.gateway_id,g.name,q.body->'remote'->'links' AS links
+            FROM push_gateways g LEFT JOIN push_queue_status q USING(site_id,gateway_id)
+            WHERE g.site_id=%s AND g.enabled ORDER BY g.name""",(SITE,)).fetchall()
+        return dict(profiles=profiles,devices=deployed,gateways=gateways)
 
 
 @manage.post(BASE)
@@ -156,7 +174,13 @@ def profile_for_deploy(db, profile_id, revision):
 def expand(p,item):
     result=[]
     for m in p.metrics:
-        if p.protocol=="modbus":
+        if p.protocol in FIELD:
+            if not item.gateway_id or (p.protocol=="edge-rtu" and not item.link):
+                raise HTTPException(422,"현장 게이트웨이와 회선을 지정하세요")
+            options=dict(source="push",address=0,gateway_id=item.gateway_id,unit=m.unit,
+                         edge=dict(driver=FIELD[p.protocol],link=item.link,device=item.device,
+                                   channel=m.register,function=m.function,multiplier=m.conversion.factor))
+        elif p.protocol=="modbus":
             options=dict(source="modbus",address=item.address+m.register,scale=m.conversion.factor,unit=m.unit)
         else:
             options=dict(source="push",address=0,gateway_id="_direct" if p.protocol=="http" else "_mqtt",
@@ -165,8 +189,19 @@ def expand(p,item):
             result.append(Sensor(point_id=item.prefix+"."+m.code,name=item.name+" · "+m.label,
                 interval_s=p.interval_s,model=p.manufacturer+" "+p.model,serial=item.serial,**options))
         except ValidationError as exc:
-            raise HTTPException(422,m.label+" · 토픽 또는 모의 주소와 단위를 확인하세요") from exc
+            raise HTTPException(422,m.label+" · 게이트웨이, 주소, 토픽과 단위를 확인하세요") from exc
     return result
+
+
+def check_route(db,p,item):
+    if p.protocol not in FIELD:
+        return
+    row=db.execute("""SELECT q.body->'remote'->'links' AS links
+        FROM push_gateways g LEFT JOIN push_queue_status q USING(site_id,gateway_id)
+        WHERE g.site_id=%s AND g.gateway_id=%s AND g.enabled FOR SHARE OF g""",
+        (SITE,item.gateway_id)).fetchone()
+    if not row or (item.link and (row["links"] or {}).get(item.link)!=FIELD[p.protocol]):
+        raise HTTPException(422,"활성 게이트웨이와 최근 보고된 장비 ID 및 통신 방식을 확인하세요")
 
 
 def install(db,profile_id,p,item,specs,actor):
@@ -186,6 +221,7 @@ def deploy(profile_id:int,item:Deployment,response:Response,actor=Depends(admin)
     response.headers["Cache-Control"]="no-store"
     with connect() as db:
         p=profile_for_deploy(db,profile_id,item.revision)
+        check_route(db,p,item)
         return install(db,profile_id,p,item,expand(p,item),actor)
 
 
@@ -202,10 +238,17 @@ def batch(profile_id:int,body:DeploymentList,response:Response,actor=Depends(adm
         ids=set()
         names=set()
         addresses=set()
+        routes=set()
         for i,row in enumerate(body.items,1):
             try:
                 item=Deployment.model_validate({**row,"revision":body.revision,"testing":body.testing})
                 specs=expand(p,item)
+                check_route(db,p,item)
+                if p.protocol in FIELD:
+                    route=(item.gateway_id,item.link,item.device)
+                    if route in routes:
+                        raise HTTPException(409,"목록에 같은 회선 또는 장비의 장치 번호가 중복됩니다")
+                    routes.add(route)
                 if p.protocol=="mqtt":
                     from server.external_mqtt import allowed
                     if not allowed(item.topic):
