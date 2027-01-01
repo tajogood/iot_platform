@@ -44,7 +44,7 @@ def identity(cfg):
 
 
 def restore(db,edge):
-    plan=get(db,"plan",{})
+    plan=get(db,"linked_plan") or get(db,"plan",{})
     left=plan.get("at",0)+86400-time.time()
     with db:
         if 0<left<=86400 and plan.get("owner")==identity(edge.config):
@@ -52,6 +52,7 @@ def restore(db,edge):
             edge.deadline=time.monotonic()+left
         else:
             put(db,"plan",{})
+            put(db,"linked_plan",{})
         log(db,"service","수집기 시작 · v"+VERSION+" · 복구 센서 "+str(len(edge.plan))+"개")
         put(db,"version",VERSION)
         put(db,"heartbeat",{})
@@ -64,12 +65,16 @@ def heartbeat(db,edge,code):
         if old.get("code")!=code:
             log(db,"link","중앙 서버 연결" if code==200 else "연결 실패 · "+str(code or "네트워크"))
         if code==200:
-            old_plan=get(db,"plan",{})
+            old_plan=get(db,"linked_plan") or get(db,"plan",{})
             if old_plan.get("rows")!=edge.plan:
                 log(db,"plan","설정 동기화 · 센서 "+str(len(edge.plan))+"개")
-            put(db,"plan",dict(at=now,owner=identity(edge.config),rows=edge.plan))
+            # On rollback, older readers must never poll a named device on the default address.
+            named=any(row["edge"].get("link") for row in edge.plan)
+            put(db,"plan" if named else "linked_plan",{})
+            put(db,"linked_plan" if named else "plan",dict(at=now,owner=identity(edge.config),rows=edge.plan))
         elif code in (401,403):
             put(db,"plan",{})
+            put(db,"linked_plan",{})
         put(db,"heartbeat",dict(at=now,code=code))
 
 

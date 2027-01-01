@@ -10,7 +10,7 @@ import time
 from uuid import UUID, uuid4
 
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 
 
 def os_release():

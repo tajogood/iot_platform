@@ -114,3 +114,25 @@ class Offline(unittest.TestCase):
             finally:
                 server.shutdown()
                 thread.join()
+
+    def test_named_device_refresh_and_protection(self):
+        link=dict(id="meter-b",driver="modbus",host="192.168.1.20",port=502)
+        fields=self.status()["fields"]
+        def update(links):
+            return console.request("/settings",dict(fields=fields,links=links,revision=self.status()["revision"]))
+        for bad in [[link,link],[dict(link,port=0)],[dict(link,driver="bacnet")],[dict(link,id="a.b")]]:
+            with self.assertRaises(ValueError):
+                update(bad)
+        update([link])
+        self.edge.refresh(self.db)
+        self.assertEqual(self.edge.health()["links"],{"meter-b":"modbus"})
+        self.assertNotIn(link["host"],json.dumps(self.edge.health()))
+        row=dict(self.rows[0],edge=dict(self.rows[0]["edge"],link="meter-b"))
+        self.edge.sync(200,dict(inputs=[row]),None,None)
+        self.assertEqual(self.status()["sensors"][0]["link"],"meter-b")
+        with self.assertRaises(ValueError):
+            update([])
+        self.assertEqual(local.get(self.db,"plan"),{})
+        self.assertEqual(self.start(self.edge.config).plan,[row])
+        self.edge.sync(200,dict(inputs=[]),None,None)
+        self.assertEqual(update([])["links"],{})

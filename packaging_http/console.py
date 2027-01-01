@@ -52,9 +52,28 @@ def change(db,cfg,body):
     if cfg.get("username") or cfg.get("password"):
         if any(new[k]!=settings(cfg)[k] for k in ("mqtt","mqtt_port")):
             raise ValueError()
+    entries=body.get("links",list(dict(item,id=name) for name,item in cfg.get("links",{}).items()))
+    if not isinstance(entries,list) or len(entries)>64:
+        raise ValueError()
+    links={}
+    for item in entries:
+        name,driver=item["id"],item["driver"]
+        host=ipaddress.IPv4Address(item["host"])
+        port=int(item["port"])
+        if (not re.fullmatch("[a-z][a-z0-9_-]{0,31}",name) or name in links
+                or driver not in ("modbus","bacnet") or not 1<=port<=65535
+                or host.is_multicast or host.is_unspecified or int(host)==4294967295
+                or (driver=="bacnet" and not new["local"])):
+            raise ValueError()
+        links[name]=dict(driver=driver,host=str(host),port=port)
+    new["links"]=links
     rev=secrets.token_hex(12)
     with db:
         db.execute("BEGIN IMMEDIATE")
+        for row in get(db,"linked_plan",{}).get("rows",[]):
+            edge=row["edge"]
+            if edge.get("link") and links.get(edge["link"],{}).get("driver")!=edge["driver"]:
+                raise ValueError()
         if profile()!=cfg:
             raise ValueError()
         write(ROOT/"site.json",dict(cfg,**new,local_revision=rev))
@@ -72,12 +91,12 @@ def retry(db,mid):
 def status(db,cfg):
     now=time.time()
     worker=get(db,"worker",{})
-    plan=get(db,"plan",{})
+    plan=get(db,"linked_plan") or get(db,"plan",{})
     sensors=[]
     last={r["point"]:dict(r) for r in db.execute("SELECT * FROM local_last")}
     for r in plan.get("rows",[]):
         pid=r["point_id"]
-        sensors.append(dict(id=pid,driver=r["edge"]["driver"],seconds=r["seconds"],
+        sensors.append(dict(id=pid,link=r["edge"].get("link",""),driver=r["edge"]["driver"],seconds=r["seconds"],
                             error=pid in worker.get("errors",[]),last=last.get(pid)))
     counts=db.execute("""SELECT count(*) AS total,count(CASE WHEN due IS NULL THEN 1 END) AS held,
            count(CASE WHEN due IS NOT NULL AND attempts>0 THEN 1 END) AS retrying FROM pending""").fetchone()
@@ -92,7 +111,7 @@ def status(db,cfg):
     revision=cfg.get("local_revision","")
     return dict(gid=cfg["gid"],now=now,version=get(db,"version","—"),worker=worker.get("at"),
                 link=get(db,"heartbeat",{}),sync=plan.get("at"),sensors=sensors,counts=dict(counts),
-                queue=queue,events=events,fields=settings(cfg),revision=revision,
+                queue=queue,events=events,links=cfg.get("links",{}),fields=settings(cfg),revision=revision,
                 applied=worker.get("revision","")==revision,locked=bool(cfg.get("username") or cfg.get("password")))
 
 

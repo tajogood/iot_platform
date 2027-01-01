@@ -29,7 +29,7 @@ class Edge:
         self.due = {}
 
     def health(self):
-        return dict(integrated=True,inputs=len(self.plan),errors=len(self.errors),
+        return dict(links={k:v["driver"] for k,v in self.config.get("links",{}).items()},integrated=True,inputs=len(self.plan),errors=len(self.errors),
                     ota=self.ota,update_error=self.update_error)
 
     def sync(self, code, reply, endpoint, agent):
@@ -64,9 +64,19 @@ class Edge:
                     time.sleep(5)
         threading.Thread(target=worker,daemon=True).start()
 
+    def address(self,spec):
+        driver=spec["driver"]
+        if spec.get("link"):
+            link=self.config.get("links",{}).get(spec["link"])
+            if not link or link["driver"]!=driver:
+                raise ValueError("Unknown local device")
+            return link["host"],int(link["port"])
+        return self.config[driver],int(self.config.get(driver+"_port",502 if driver=="modbus" else 47808))
+
     def modbus(self, spec):
         from pymodbus.client import ModbusTcpClient
-        client=ModbusTcpClient(self.config["modbus"],port=int(self.config.get("modbus_port",502)),
+        host,port=self.address(dict(spec,driver="modbus"))
+        client=ModbusTcpClient(host,port=port,
                                timeout=2,retries=0)
         try:
             result=client.read_input_registers(spec["channel"],count=1,device_id=spec["device"])
@@ -77,7 +87,7 @@ class Edge:
             client.close()
 
     async def bacnet(self, spec):
-        host=self.config["bacnet"]
+        host,port=self.address(dict(spec,driver="bacnet"))
         if self.bac is None:
             from bacpypes3.app import Application
             from bacpypes3.argparse import SimpleArgumentParser
@@ -85,7 +95,7 @@ class Edge:
                                                      "--address",self.config["local"]+":47811"])
             self.bac=Application.from_args(args)
         return await asyncio.wait_for(self.bac.read_property(
-            host+":"+str(self.config.get("bacnet_port",47808)), "analog-value,"+str(spec["channel"]), "present-value"),3)
+            host+":"+str(port), "analog-value,"+str(spec["channel"]), "present-value"),3)
 
     def mqtt(self, topics):
         if self.bus and topics==self.topics:
@@ -141,7 +151,7 @@ class Edge:
             if time.monotonic()<self.due.get(pid,0):
                 continue
             self.due[pid]=time.monotonic()+row["seconds"]
-            if not self.config.get(spec["driver"]):
+            if not spec.get("link") and not self.config.get(spec["driver"]):
                 self.errors.add(pid)
                 continue
             try:

@@ -62,7 +62,7 @@ export function Downloads({trial=false}:{trial?:boolean}){
       <p>{win?'자동 실행 시 로그인 후 시작합니다.':'Linux 사용자 서비스로 실행합니다. 로그인 전 부팅 실행에는 linger 설정이 필요합니다.'} 기존 설정은 덮어쓰지 않습니다.</p>
       <details open><summary>현장 콘솔 열기 · 중앙 서버 연결 없이 사용</summary>
         <p>{win?'압축을 푼 폴더의 console.cmd를 실행하세요.':'앱 메뉴에서 라릭 현장 콘솔을 열거나 터미널에서 larix-console을 실행하세요.'} 설치 후 수집기를 한 번 이상 실행해야 합니다.</p>
-        <p>센서 상태, 보류 데이터 재전송, 수집 로그와 통신 설정을 관리합니다. 출력된 주소는 60분 동안만 유효합니다. 원격 접속은 위 SSH 방식으로 연결하세요.</p>
+        <p>통신 설정에서 Modbus TCP 및 BACnet/IP 장비를 최대 64대 추가하세요. 다음 상태 보고 후 센서 등록 화면에서 장비 ID를 선택할 수 있습니다. 출력된 주소는 60분 동안만 유효합니다. 원격 접속은 위 SSH 방식으로 연결하세요.</p>
       </details>
       <details><summary>파일 검증과 업데이트</summary>
         SHA-256<code>{sha}</code>

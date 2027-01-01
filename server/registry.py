@@ -95,6 +95,11 @@ def record(db,spec,state,actor,reason,create=False):
         "SELECT 1 FROM push_gateways WHERE site_id=%s AND gateway_id=%s",
         (SITE,spec.gateway_id)).fetchone():
         raise HTTPException(422,"등록된 게이트웨이를 선택하세요")
+    if spec.edge and spec.edge.link and (create or state in ("testing","operating")):
+        status=db.execute("""SELECT body->'remote'->'links' AS links FROM push_queue_status
+                            WHERE site_id=%s AND gateway_id=%s""",(SITE,spec.gateway_id)).fetchone()
+        if not status or (status["links"] or {}).get(spec.edge.link)!=spec.edge.driver:
+            raise HTTPException(422,"게이트웨이의 최근 보고에서 해당 통신 방식과 장비 ID를 확인할 수 없습니다.")
     for component in spec.components:
         if get(db,component)["spec"]["unit"]!="kW":
             raise HTTPException(422,"전력 포인트만 합산할 수 있습니다")
@@ -267,7 +272,9 @@ def listing():
                 result="failed"
             elif ack["body"]["revision"]==revision:
                 result="applied"
-        gateways=db.execute("SELECT gateway_id,name,enabled FROM push_gateways WHERE site_id=%s ORDER BY name",(SITE,)).fetchall()
+        gateways=db.execute("""SELECT g.gateway_id,g.name,g.enabled,q.body->'remote'->'links' AS links,
+            q.received_at AS links_reported FROM push_gateways g LEFT JOIN push_queue_status q
+            USING(site_id,gateway_id) WHERE g.site_id=%s ORDER BY g.name""",(SITE,)).fetchall()
         from server.external_mqtt import subscriber
         return dict(points=rows,mqtt=subscriber.describe(),gateways=gateways,feedback=ack,revision=revision,application=result)
 
@@ -321,7 +328,8 @@ def change(pid:str,change:Change,actor=Depends(admin)):
         if spec.gateway_id != current["spec"].get("gateway_id","gw-01"):
             raise HTTPException(422,"게이트웨이 변경 시 새 센서를 등록하세요")
         mapping=("source","address","scale","conversion","value_path","topic")
-        if any(spec.model_dump()[k]!=current["spec"].get(k) for k in mapping) and state not in ("registered","testing"):
+        edge_changed=spec.edge!=Sensor.model_validate(current["spec"]).edge
+        if (edge_changed or any(spec.model_dump()[k]!=current["spec"].get(k) for k in mapping)) and state not in ("registered","testing"):
             raise HTTPException(422,"통신 설정 변경 시 시험 상태가 필요합니다")
         if state=="operating" and prev!=state:
             if not change.verified or change.field_value is None or change.screen_value is None:

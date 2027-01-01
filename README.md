@@ -398,7 +398,7 @@ JSON 예시 `{"env":{"temp":245,"rh":57,"ref":220}}`에서 아래 항목을 함�
 - 마지막 보고가 125초를 넘으면 요청을 차단합니다. 요청 전달 기한은 150초이며 다음 MQTT STATUS 또는 HTTP heartbeat에서 전달합니다. 시간 초과 시 실제 적용 여부를 새 보고에서 확인하세요. 재시작 완료는 새 프로세스의 보고까지 기다립니다.
 - 통합 테스트는 빈 임시 PostgreSQL DB에 REMOTE_TEST_DATABASE_URL을 지정하고 저장소 루트에서 PYTHONPATH=. python tests/remote_access.py 로 실행합니다. MQTT 발행과 프로세스 재시작은 테스트 대역을 사용합니다.
 
-### Linux 현장 에이전트 1.3
+### Linux 현장 에이전트 1.4
 
 기존 HTTP 수동 전송 모드와 별도로 자동 수집을 지원합니다. 먼저 운영 서버와 웹을 업데이트하고 기존 DB에 다음 열을 추가하세요.
 
@@ -414,7 +414,7 @@ ALTER TABLE agent_jobs ADD COLUMN IF NOT EXISTS target text;
 2. SHA-256을 확인하고 DEB를 설치한 후 일반 사용자로 앱 메뉴의 라릭 게이트웨이 설치를 선택합니다. Windows에서는 ZIP 압축 해제 후 setup.cmd를 실행합니다. 아래는 Ubuntu 24.04 터미널 예시입니다.
 
 ```sh
-sudo apt install ./larix-edge-1.3.0-ubuntu24.04.deb
+sudo apt install ./larix-edge-1.4.0-ubuntu24.04.deb
 larix-setup
 ```
 
@@ -425,17 +425,17 @@ larix-setup
 수동 실행이나 서비스 재등록은 아래 명령 중 하나를 사용합니다. DEB 제거와 사용자 서비스 해제는 별개입니다. 제거 전에 서비스를 해제하고 전송 대기 데이터를 확인하세요.
 
 ```sh
-cd ~/.larix-iot/1.3.0
-../runtime-1.3.0/bin/python service.py run
+cd ~/.larix-iot/1.4.0
+../runtime-1.4.0/bin/python service.py run
 # 또는 자동 실행 등록
-../runtime-1.3.0/bin/python service.py enable
+../runtime-1.4.0/bin/python service.py enable
 # 자동 실행 해제
-../runtime-1.3.0/bin/python service.py disable
+../runtime-1.4.0/bin/python service.py disable
 ```
 
 **현장 관리 콘솔**
 
-Linux 앱 메뉴에서 라릭 현장 콘솔을 열거나 일반 사용자로 larix-console을 실행합니다. Windows 테스트 ZIP은 console.cmd를 실행합니다. OTA로 1.3을 설치해 기존 DEB에 메뉴가 없다면 python3 ~/.larix-iot/1.3.0/console.py 로 열 수 있습니다. 설치 후 통합 수집기를 같은 계정으로 한 번 이상 실행하세요. 기본 주소는 127.0.0.1의 임시 포트이며 화면 없는 서버는 위 설치 마법사의 SSH 터널 방식을 사용합니다. 실행 시 출력된 주소는 60분간 유효하며 공유하지 마세요. 터미널에서 Ctrl+C를 누르면 콘솔만 종료됩니다.
+Linux 앱 메뉴에서 라릭 현장 콘솔을 열거나 일반 사용자로 larix-console을 실행합니다. Windows 테스트 ZIP은 console.cmd를 실행합니다. OTA로 1.4를 설치하고 기존 DEB의 메뉴가 없거나 이전 버전을 열면 python3 ~/.larix-iot/1.4.0/console.py 로 열 수 있습니다. 설치 후 통합 수집기를 같은 계정으로 한 번 이상 실행하세요. 기본 주소는 127.0.0.1의 임시 포트이며 화면 없는 서버는 위 설치 마법사의 SSH 터널 방식을 사용합니다. 실행 시 출력된 주소는 60분간 유효하며 공유하지 마세요. 터미널에서 Ctrl+C를 누르면 콘솔만 종료됩니다.
 
 - 5초마다 로컬 DB에서 측정값과 수집기 상태를 읽습니다. 데이터가 전송된 후에도 센서별 마지막 값은 남습니다. 수집 주기의 두 배를 초과하면 지연, 작업 주기 보고가 45초 넘게 없으면 수집기 확인 필요로 표시합니다. 대량 순차 폴링 시에도 지연될 수 있습니다.
 - 전송 대기열은 보류 우선 100건을 보여 줍니다. HTTP 409 또는 422의 원인을 확인한 뒤 개별 보류를 해제하세요. 원본과 ID는 변경되지 않으며 다음 전송 성공까지는 대기 상태입니다.
@@ -446,14 +446,22 @@ Linux 앱 메뉴에서 라릭 현장 콘솔을 열거나 일반 사용자로 lar
 
 Linux에서 python packaging_http/build.py와 python packaging_http/deb.py를 순서대로 실행하고 web/agentPackages.ts와 web/debPackages.ts를 함께 커밋합니다. dpkg-deb가 필요합니다. Linux ZIP은 OTA 내부 전송용으로 유지합니다. 검증은 python -m unittest discover -s tests -p test_wizard.py 로 실행합니다.
 
+**게이트웨이 한 대에 여러 현장 장비 연결**
+
+1. 새 상태 보고 필드를 처리하도록 중앙 서버를 먼저 업데이트하고 현장 에이전트 1.4.0을 설치하세요.
+2. 현장 콘솔 → 통신 설정 → + 장비 추가에서 장비 ID, 통신 방식, IPv4와 포트를 저장하세요. ID는 영문 소문자로 시작하며 소문자, 숫자, 밑줄, 하이픈을 합쳐 최대 32자입니다. Modbus TCP와 BACnet/IP를 합해 최대 64대를 추가할 수 있습니다. BACnet 장비는 로컬 IPv4를 공유합니다.
+3. 다음 상태 보고 후 중앙 플랫폼에서 센서 관리 → + 센서 등록 → 현장 에이전트 통신 방식 → 게이트웨이 → 현장 장비를 선택하세요. 장비 목록에는 ID와 통신 방식만 전송됩니다. 예를 들어 east와 west의 입력 레지스터 0은 센서 두 개로 구분해 등록합니다.
+
+기존 센서는 기본 장비를 사용합니다. 지정한 장비를 찾지 못하면 통신 오류로 처리합니다. 장비 삭제 전 연결 센서를 해제하고 현장에 설정이 반영됐는지 확인하세요. 구버전 에이전트에는 추가 장비용 센서를 배포하지 않습니다. 순차 폴링이므로 장비 수와 응답 지연에 따라 수집 주기가 길어질 수 있습니다. MQTT는 기존 단일 TLS 브로커를 사용합니다.
+
 **센서 연동**
 
 센서 관리 → 센서 등록에서 현장 에이전트 통신 방식과 게이트웨이를 지정합니다. 단건 등록은 시험 상태로 시작합니다. 다음 상태 보고부터 시험·운영 센서만 동기화하며 점검·중지하면 다음 동기화 때 제외합니다. HTTP 수신이 거절되면 다음 인증 실패 보고에서 수집을 중지합니다. 통신 단절 시 마지막 동기화 시점부터 24시간 동안 이전 설정을 사용합니다. 재시작해도 남은 유효 시간만 적용하며 서버 주소, ID 또는 키가 다르거나 인증이 거절되면 폐기합니다. 대기열에 저장된 측정값은 HTTPS로 재전송합니다.
 
 | 방식 | 현장 설정 | 센서 입력 |
 |---|---|---|
-| Modbus TCP | 장비 한 대, 기본 502 | FC04 입력 레지스터 1개, 0부터 시작, 부호 없는 16비트, 장치 번호와 배율 |
-| BACnet/IP | 대상 IP 한 개, 기본 47808, 로컬 IPv4와 포트 47811 | Analog Value의 Present Value, 인스턴스 번호와 배율 |
+| Modbus TCP | 기본 및 추가 장비, 기본 502 | FC04 입력 레지스터 1개, 0부터 시작, 부호 없는 16비트, 장치 번호와 배율 |
+| BACnet/IP | 기본 및 추가 장비, 기본 47808, 로컬 IPv4와 포트 47811 | Analog Value의 Present Value, 인스턴스 번호와 배율 |
 | MQTT | TLS 브로커 한 대, 기본 8883, 허용 접두어 기본 larix/ | 정확한 토픽, 숫자 본문 최대 256바이트, 보존 메시지 제외, QoS 1 구독 |
 
 site.json에서 modbus_port, bacnet_port, mqtt_port 및 MQTT CA 파일 경로 ca를 지정할 수 있습니다. 재시작 후 반영됩니다. 수집 주기는 순차 폴링 기준이며 장비 응답이 느리면 지연될 수 있습니다. MQTT 주기는 예상 간격입니다. MQTT 인메모리 버퍼는 1,024건으로 초과분은 유실될 수 있습니다.

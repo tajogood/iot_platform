@@ -1,7 +1,7 @@
 import {version} from './agentPackages'
 import * as React from 'react'
 import {useEffect,useState} from 'react'
-type Health={integrated?:boolean,inputs?:number,errors?:number,ota?:boolean,update_error?:string,version?:string,system?:string,release?:string,arch?:string,cpu:number|null,memory:number|null,free:number,total:number,uptime:number,period:number,boot:string,can_restart:boolean,events:[number,string][]}
+type Health={links?:Record<string,string>,integrated?:boolean,inputs?:number,errors?:number,ota?:boolean,update_error?:string,version?:string,system?:string,release?:string,arch?:string,cpu:number|null,memory:number|null,free:number,total:number,uptime:number,period:number,boot:string,can_restart:boolean,events:[number,string][]}
 type Job={target?:string,id:string,action:string,status:string,actor:string,reason:string,period:number,previous:number,created:string,finished:string|null}
 type Data={target?:string,report?:{health?:Health,stale:boolean,received_at:string},jobs:Job[],trial?:boolean,logs?:{kind:string,happened_at:string}[]}
 const events:Record<string,string>={started:'프로그램 시작',online:'통신 연결',offline:'통신 단절',configured:'설정 적용',settings_error:'설정 적용 오류'}
@@ -45,6 +45,9 @@ export function Remote({gid,api}:{gid:string,api:(path:string,method?:string,bod
       <div className="meta"><b>{gid==='gw-01'?'MQTT 수집기':h.integrated?'통합 에이전트':'HTTP 전송기'} · {h.version?'v'+h.version:'버전 미보고'}</b>　{[h.system,h.release,h.arch].filter(Boolean).join(' · ')}
         {gid!=='gw-01'&&h.version&&<div>{h.version===version?'배포 버전과 일치':'배포 버전 v'+version+'과 다름 · 상단 다운로드에서 확인하세요.'}</div>}
       </div>
+      {h.links&&<details><summary>추가 현장 장비 · {Object.keys(h.links).length}대</summary>
+        {Object.entries(h.links).map(([id,driver])=><div key={id}>{id} · {driver==='modbus'?'Modbus TCP':'BACnet/IP'}</div>)}
+        <p>현장 콘솔에서 관리합니다. 통신 주소는 현장 PC에만 저장됩니다.</p></details>}
       {h.integrated&&<div className="outputLine"><div>배정 센서 {h.inputs}개 · 수집 오류 {h.errors}개<br/>
         {h.ota?(data?.target?'서명 패키지 있음':'배포 대기 중인 새 버전 없음'):'원격 업데이트 미설정'} {h.update_error}</div>
         {data?.target&&<button disabled={disabled} onClick={()=>void submit(h.period,false,data.target)}>v{data.target} 업데이트</button>}

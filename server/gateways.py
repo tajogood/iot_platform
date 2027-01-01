@@ -171,7 +171,8 @@ def heartbeat(gid:str, x_gateway_key:str=Header(default=""), report:QueueReport|
                         (spec->>'interval_s')::integer AS seconds FROM points
                         WHERE site_id=%s AND source='push' AND spec->>'gateway_id'=%s
                         AND jsonb_typeof(spec->'edge')='object' AND state IN ('testing','operating')
-                        ORDER BY point_id""",(SITE,gid)).fetchall()
+                        AND (coalesce(spec->'edge'->>'link','')='' OR %s)
+                        ORDER BY point_id""",(SITE,gid,report.remote.links is not None)).fetchall()
                 return result
     return {"ok":True}
 

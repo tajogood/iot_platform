@@ -353,7 +353,7 @@ function Manage({ tab }: { tab: number }) {
       source:(source==='direct'||source==='mqtt'||edge)?'push':source,
       ...(source==='mqtt'?{gateway_id:'_mqtt',topic:val('topic'),value_path:val('value_path')}:{}),
       ...(source==='direct'?{gateway_id:'_direct',value_path:val('value_path')}:{}),
-      ...(edge?{edge:{driver:source.slice(5),channel:num('channel'),device:num('device')||1,topic:val('edgeTopic'),multiplier:num('multiplier')}}:{}),
+      ...(edge?{edge:{driver:source.slice(5),link:val('edgeLink'),channel:num('channel'),device:num('device')||1,topic:val('edgeTopic'),multiplier:num('multiplier')}}:{}),
       ...(source==='push'||edge?{gateway_id:val('gateway')} : {}),
       address: num('address'),
       unit: val('unit'),
@@ -766,10 +766,7 @@ function Manage({ tab }: { tab: number }) {
                   </select>
                 </label>
                 {mqtt && <label>MQTT 토픽<input name="topic" defaultValue={candidate?.topic} required maxLength={256} placeholder={data.mqtt.prefix+'house1/env'}/></label>}
-                {direct || mqtt ? <label>JSON 측정값 경로<input name="value_path" required defaultValue={candidate?.path||"value"} maxLength={120}/></label> : push ? <label>게이트웨이<select name="gateway" defaultValue={candidate?.gateway||gateway?.gateway_id} required>
-                  <option value="">장비 선택</option>
-                  {data.gateways.filter((g:Item)=>g.enabled&&g.protocol!=='MQTT').map((g:Item)=><option key={g.gateway_id} value={g.gateway_id}>{g.name} · {g.gateway_id}</option>)}
-                </select></label>:input('주소', 'address', 'number', '10')}
+                {direct || mqtt ? <label>JSON 측정값 경로<input name="value_path" required defaultValue={candidate?.path||"value"} maxLength={120}/></label> : push ? <GatewayChoice key={(candidate?.gateway||gateway?.gateway_id||'')+source} selected={candidate?.gateway||gateway?.gateway_id||''} gateways={data.gateways} driver={edge?source.slice(5):''}/>:input('주소', 'address', 'number', '10')}
                 {edge&&<>
                   {source==='edge-mqtt'?input('정확한 토픽 (숫자 본문)','edgeTopic','text','larix/temp'):
                     input(source==='edge-modbus'?'입력 레지스터 (0부터)':'Analog Value 번호','channel','number','0')}
@@ -860,7 +857,7 @@ function Manage({ tab }: { tab: number }) {
             rows={visible.map((r: Item) => [
               r.name,
               states[r.state],
-              r.spec.edge?r.spec.gateway_id+' · '+r.spec.edge.driver+' · '+(r.spec.edge.topic||r.spec.edge.channel):r.spec.gateway_id==='_mqtt'?'MQTT · '+r.spec.topic:r.spec.gateway_id==='_direct'?'센서 직접 PUSH':r.spec.source==='push'?r.spec.gateway_id+' · HTTP PUSH':'gw-01 · '+r.spec.source+' 폴링',
+              r.spec.edge?r.spec.gateway_id+' · '+r.spec.edge.driver+' · '+(r.spec.edge.link||'기본')+' · '+(r.spec.edge.topic||r.spec.edge.channel):r.spec.gateway_id==='_mqtt'?'MQTT · '+r.spec.topic:r.spec.gateway_id==='_direct'?'센서 직접 PUSH':r.spec.source==='push'?r.spec.gateway_id+' · HTTP PUSH':'gw-01 · '+r.spec.source+' 폴링',
               r.value==null?'—':r.value+' '+r.spec.unit,
               when(r.received_at),
               r.spec.interval_s + '초',
@@ -888,4 +885,21 @@ function Manage({ tab }: { tab: number }) {
       </div></div>
     </div>
   )
+}
+
+function GatewayChoice({selected,gateways,driver}:{selected:string,gateways:Item[],driver:string}){
+  const [gid,choose]=useState(selected)
+  const available=gateways.filter(g=>g.enabled&&g.protocol!=='MQTT')
+  const gw=available.find(g=>g.gateway_id===gid)
+  const links=Object.entries(gw?.links||{}).filter(([,proto])=>proto===driver)
+  return <>
+    <label>게이트웨이<select name="gateway" value={gid} onChange={e=>choose(e.target.value)} required>
+      <option value="">장비 선택</option>
+      {available.map(g=><option key={g.gateway_id} value={g.gateway_id}>{g.name} · {g.gateway_id}</option>)}
+    </select></label>
+    {['modbus','bacnet'].includes(driver)&&<label>현장 장비<select key={gid} name="edgeLink" defaultValue="" disabled={!gw}>
+      <option value="">기본 장비</option>
+      {links.map(([id])=><option key={id} value={id}>{id}</option>)}
+    </select><small>{!gw?'게이트웨이를 먼저 선택하세요.':links.length?'추가 장비 '+links.length+'대 · 최근 보고 기준':'추가 장비는 현장 콘솔 → 통신 설정에서 등록하세요.'}</small></label>}
+  </>
 }

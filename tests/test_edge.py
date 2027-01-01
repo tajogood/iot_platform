@@ -102,3 +102,37 @@ class EdgeChecks(unittest.TestCase):
                 service.supervise()
             self.assertEqual(start.call_args.kwargs["cwd"],self.root/"1.0.0")
             self.assertFalse(pending.exists())
+
+    def test_two_meters_one_register(self):
+        import socketserver
+        import threading
+        from contextlib import ExitStack
+        class Meter(socketserver.StreamRequestHandler):
+            def handle(self):
+                req=self.rfile.read(12)
+                if req[6:]==bytes([1,4,0,17,0,1]):
+                    self.wfile.write(req[:4]+bytes([0,5,1,4,2,0,self.server.value]))
+        links={}
+        with ExitStack() as stack:
+            for name,value in (("east",175),("west",238)):
+                meter=stack.enter_context(socketserver.TCPServer(("127.0.0.1",0),Meter))
+                meter.value=value
+                links[name]=dict(driver="modbus",host="127.0.0.1",port=meter.server_address[1])
+                threading.Thread(target=meter.handle_request,daemon=True).start()
+            edge=Edge(self.folder,"gw-02",dict(links=links))
+            plan=[dict(point_id="farm.room.env."+name,seconds=30,edge=dict(
+                driver="modbus",link=name,channel=17,device=1,multiplier=.1)) for name in ("east","west","missing")]
+            edge.sync(200,dict(inputs=plan),None,None)
+            box=Outbox(self.folder/"test.db","gw-02")
+            self.addCleanup(box.db.close)
+            asyncio.run(edge.cycle(box))
+            samples=[json.loads(x[0])["readings"][0] for x in box.db.execute("SELECT body FROM pending ORDER BY rowid")]
+            self.assertEqual([r["value"] for r in samples],[17.5,23.8,None])
+            self.assertEqual(samples[-1]["quality"],"comm_error")
+            edge.config["modbus"]="127.0.0.1"
+            with self.assertRaises(ValueError):
+                edge.address(dict(driver="modbus",link="missing"))
+            edge.config.update(local="127.0.0.1",links={"unit":dict(driver="bacnet",host="192.168.1.23",port=47820)})
+            edge.bac=Mock(read_property=AsyncMock(return_value=19.5))
+            asyncio.run(edge.bacnet(dict(channel=5,link="unit")))
+            edge.bac.read_property.assert_awaited_once_with("192.168.1.23:47820","analog-value,5","present-value")

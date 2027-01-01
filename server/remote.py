@@ -1,5 +1,5 @@
 """Administrator-only agent operations, delivered by authenticated status exchange."""
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 from fastapi import Depends, HTTPException, Response
 from pydantic import Field, StrictBool
@@ -10,6 +10,7 @@ from transport import GATEWAY, SITE
 
 
 class Health(Strict):
+    links: dict[Annotated[str,Field(pattern=r"^[a-z][a-z0-9_-]{0,31}$")],Literal["modbus","bacnet"]] | None = Field(default=None,max_length=64)
     integrated: bool = False
     inputs: int = Field(default=0,ge=0)
     errors: int = Field(default=0,ge=0)
