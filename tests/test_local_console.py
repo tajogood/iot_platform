@@ -1,0 +1,116 @@
+import json
+import os
+from pathlib import Path
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+from gateway import local
+from gateway.edge import Edge
+from gateway.outbox import Outbox,utc
+from packaging_http import console
+
+
+class Offline(unittest.TestCase):
+    def setUp(self):
+        temp=tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root=Path(temp.name)
+        self.state=self.root/"state"
+        self.state.mkdir()
+        root=patch.object(console,"ROOT",self.root)
+        root.start()
+        self.addCleanup(root.stop)
+        self.cfg=dict(base="https://site.invalid",gid="gw-02",key="private-token",
+                      modbus="127.0.0.1",mqtt="broker.local",password="private-password")
+        (self.root/"site.json").write_text(json.dumps(self.cfg))
+        self.box=Outbox(self.state/"http-gw-02.db","gw-02")
+        self.addCleanup(self.box.db.close)
+        self.db=self.box.db
+        self.edge=self.start(self.cfg)
+        self.rows=[dict(point_id="site.field.env.temp",seconds=30,edge=dict(driver="modbus",channel=1))]
+        self.edge.sync(200,dict(inputs=self.rows),None,None)
+        self.edge.sync(0,None,None,None)
+
+    def start(self,cfg):
+        edge=Edge(self.state,"gw-02",cfg)
+        edge.db=self.db
+        local.restore(self.db,edge)
+        return edge
+
+    def status(self):
+        return console.request("/status",{})
+
+    def test_offline_restart_expiry_and_revocation(self):
+        edge=self.start(self.cfg)
+        self.assertEqual(edge.plan,self.rows)
+        with patch("gateway.local.time.time",return_value=time.time()+86401):
+            self.assertFalse(self.start(self.cfg).plan)
+        edge.sync(200,dict(inputs=self.rows),None,None)
+        edge.sync(401,None,None,None)
+        self.assertFalse(self.start(self.cfg).plan)
+        edge.sync(200,dict(inputs=self.rows),None,None)
+        self.assertFalse(self.start(dict(self.cfg,key="new")).plan)
+
+    def test_last_value_and_retry(self):
+        self.edge.save(self.box,dict(self.rows[0],edge=dict(multiplier=.1)),200,utc())
+        mid,body,_=self.box.next_due()
+        self.box.failed(mid,0,"http_422",True)
+        self.assertEqual(self.status()["counts"]["held"],1)
+        console.request("/retry",dict(id=mid))
+        self.assertEqual(self.box.next_due()[:2],(mid,body))
+        with self.assertRaises(ValueError):
+            console.request("/retry",dict(id=mid))
+        self.box.confirmed(mid)
+        s=self.status()
+        self.assertEqual(s["sensors"][0]["last"]["value"],20)
+        self.assertEqual(s["counts"]["total"],0)
+        self.assertNotIn("private-",json.dumps(s))
+        with self.db:
+            for i in range(310):
+                local.log(self.db,"sensor",str(i))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM local_events").fetchone()[0],300)
+
+    def test_local_setting_and_conflict(self):
+        fields=self.status()["fields"]
+        for invalid in (dict(mqtt="other.local"),dict(modbus_port=65536),dict(bacnet="10.0.0.1")):
+            with self.assertRaises(ValueError):
+                console.request("/settings",dict(revision="",fields=dict(fields,**invalid)))
+        request=dict(revision="",fields=dict(fields,modbus_port=1502))
+        s=console.request("/settings",request)
+        self.assertFalse(s["applied"])
+        self.edge.refresh(self.db)
+        self.assertEqual(self.edge.config["modbus_port"],1502)
+        self.assertTrue(self.status()["applied"])
+        self.assertEqual(self.edge.config["password"],self.cfg["password"])
+        with self.assertRaises(ValueError):
+            console.request("/settings",request)
+
+    def test_local_http(self):
+        import threading
+        from http.client import HTTPConnection
+        from contextlib import closing
+        with console.HTTPServer(("127.0.0.1",0),console.Console) as server:
+            server.host="127.0.0.1:"+str(server.server_port)
+            server.token="local-test"
+            thread=threading.Thread(target=server.serve_forever,daemon=True)
+            thread.start()
+            try:
+                with closing(HTTPConnection(server.host,timeout=3)) as client:
+                    client.request("GET","/")
+                    page=client.getresponse()
+                    self.assertEqual(page.status,200)
+                    self.assertIn("현장 관리 콘솔",page.read().decode())
+                for origin,token,code in [("http://external.invalid",server.token,403),
+                        ("http://"+server.host,"wrong",403),("http://"+server.host,server.token,200)]:
+                    with closing(HTTPConnection(server.host,timeout=3)) as client:
+                        client.request("POST","/status","{}",{"X-Session":token,"Origin":origin})
+                        res=client.getresponse()
+                        self.assertEqual(res.status,code)
+                        body=res.read().decode()
+                        self.assertNotIn("private-",body)
+                        if code==200:
+                            self.assertEqual(json.loads(body)["sensors"][0]["driver"],"modbus")
+            finally:
+                server.shutdown()
+                thread.join()

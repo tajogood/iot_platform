@@ -64,6 +64,17 @@ Terminal=true
 Exec=/usr/bin/larix-setup
 Categories=Network;
 """)
+        console=run.with_name("larix-console")
+        console.write_text("#!/bin/sh\nexec /usr/bin/python3 /usr/share/larix-edge/console.py\n")
+        console.chmod(0o755)
+        entry.with_name("larix-console.desktop").write_text("""[Desktop Entry]
+Name=Larix Local Console
+Name[ko]=라릭 현장 콘솔
+Type=Application
+Terminal=true
+Exec=/usr/bin/larix-console
+Categories=Network;
+""")
         dest=Path(tmp)/"agent.deb"
         subprocess.run(["dpkg-deb","--root-owner-group","-Zgzip","--build",folder,dest],
                        check=True,env=dict(os.environ,SOURCE_DATE_EPOCH="1704067200"))

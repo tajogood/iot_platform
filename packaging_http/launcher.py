@@ -39,6 +39,9 @@ def start():
         agent.edge=Edge(folder,gid,cfg)
         box=Outbox(folder/("http-"+gid+".db"),gid)
         try:
+            from gateway.local import restore
+            agent.edge.db=box.db
+            restore(box.db,agent.edge)
             agent.edge.start()
             run(box,Endpoint(cfg["base"],gid,cfg["key"]),agent)
         finally:

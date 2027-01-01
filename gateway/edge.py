@@ -9,12 +9,14 @@ from queue import Queue, Empty
 import threading
 import time
 
+from gateway import local
 from gateway.outbox import Outbox, utc
 
 
 class Edge:
     def __init__(self, folder, gid, config):
         self.folder, self.gid, self.config = folder, gid, config
+        self.db = None
         self.plan = []
         self.deadline = 0
         self.errors = set()
@@ -34,10 +36,13 @@ class Edge:
         if code in (401,403):
             self.plan = []
             self.deadline = 0
+        if code == 200:
+            self.plan = reply.get("inputs",[])
+            self.deadline = time.monotonic()+86400
+        if self.db is not None:
+            local.heartbeat(self.db,self,code)
         if code != 200:
             return
-        self.plan = reply.get("inputs",[])
-        self.deadline = time.monotonic()+86400
         if os.getenv("LARIX_MANAGED"):
             from gateway.upgrade import confirm, stage
             confirm(agent)
@@ -165,10 +170,31 @@ class Edge:
         if self.bus and not self.bus.is_connected():
             self.errors.update(r["point_id"] for rows in subs.values() for r in rows)
 
+    def refresh(self,db):
+        rev=local.get(db,"revision","")
+        if rev and rev!=self.config.get("local_revision"):
+            cfg=json.loads((self.folder.parent/"site.json").read_text(encoding="utf8"))
+            if cfg.get("local_revision")==rev and local.identity(cfg)==local.identity(self.config):
+                self.mqtt(set())
+                self.events=Queue(maxsize=1024)
+                if self.bac:
+                    self.bac.close()
+                    self.bac=None
+                self.config=cfg
+                self.due.clear()
+                self.errors.clear()
+                with db:
+                    local.log(db,"config","현장 통신 설정 적용")
+        local.worker(db,self)
+
     async def collect(self):
         box=Outbox(self.folder/("http-"+self.gid+".db"),self.gid)
+        tick=0
         try:
             while True:
+                if time.monotonic()>=tick:
+                    self.refresh(box.db)
+                    tick=time.monotonic()+5
                 await self.cycle(box)
                 await asyncio.sleep(.25)
         finally:

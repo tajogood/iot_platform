@@ -6,6 +6,7 @@ import uuid
 from datetime import datetime, timezone
 from queue import Queue, Empty
 
+from gateway import local
 from transport import GATEWAY, DATA
 
 
@@ -41,6 +42,8 @@ class Outbox:
             self.db.execute("BEGIN IMMEDIATE")
             self.db.execute("CREATE TABLE IF NOT EXISTS pending(id TEXT UNIQUE, body TEXT NOT NULL)")
             self.db.execute("CREATE TABLE IF NOT EXISTS queue_owner(owner TEXT NOT NULL)")
+            if http_gateway:
+                local.schema(self.db)
             owner = "http:"+http_gateway if http_gateway else "mqtt:"+GATEWAY
             prior = self.db.execute("SELECT owner FROM queue_owner").fetchone()
             if not prior:
@@ -75,6 +78,9 @@ class Outbox:
         with self.db:
             self.db.execute("INSERT INTO pending(id,body,due,queued) VALUES (?,?,?,?)",
                             (mid, json.dumps(body, separators=(",", ":"), allow_nan=False), now, now))
+            if self.http_gateway:
+                for reading in readings:
+                    local.sample(self.db,reading)
         return mid
 
     def count(self):
@@ -98,12 +104,16 @@ class Outbox:
         with self.db:
             self.db.execute("UPDATE pending SET attempts=attempts+1,due=?,reason=? WHERE id=?",
                             (due,reason,mid))
+            if self.http_gateway and (hold or attempts==0):
+                local.log(self.db,"queue",mid[:8]+" · "+reason)
 
     def confirmed(self, mid, late=False):
         with self.db:
             row = self.db.execute("DELETE FROM pending WHERE id=? AND attempts>=? RETURNING attempts",
                                   (mid,int(late))).fetchone()
             if row:
+                if self.http_gateway and row[0]:
+                    local.log(self.db,"queue",mid[:8]+" · 재전송 성공")
                 self.db.execute("UPDATE delivery_stats SET last_ack=?,recovered=recovered+?",
                                 (utc(),int(row[0]>0)))
 

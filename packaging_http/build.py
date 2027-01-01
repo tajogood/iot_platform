@@ -14,10 +14,11 @@ from gateway.remote import VERSION
 
 def build(system):
     files = {name:(ROOT/name).read_bytes() for name in
-             ("transport.py","gateway/remote.py","gateway/http_sender.py","gateway/outbox.py","gateway/edge.py","gateway/upgrade.py")}
-    for name in ("install.py","launcher.py","service.py","requirements.txt"):
+             ("transport.py","gateway/remote.py","gateway/http_sender.py","gateway/outbox.py","gateway/edge.py","gateway/upgrade.py","gateway/local.py")}
+    for name in ("install.py","launcher.py","service.py","requirements.txt","console.py","console.html"):
         files[name]=(ROOT/"packaging_http"/name).read_bytes()
     if system=="Windows":
+        files["console.cmd"]=b'@echo off\r\ncd /d "%~dp0" || exit /b 1\r\npy -3 console.py\r\nif errorlevel 1 pause\r\n'
         for name in ("wizard.py","wizard.html","setup.cmd"):
             files[name]=(ROOT/"packaging_http"/name).read_bytes().replace(b"@VERSION@",VERSION.encode())
     files["gateway/__init__.py"]=b""

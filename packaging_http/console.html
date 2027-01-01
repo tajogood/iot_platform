@@ -1,0 +1,101 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LARIX · 현장 콘솔</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f6f6;color:#163640;font:15px/1.55 system-ui,sans-serif}header{background:#10363e;color:white}header div,main{max-width:1130px;margin:auto;padding:20px 24px}header div,.bar,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header b{letter-spacing:3px;color:#73e3bd}header span,.bar small{margin-left:auto}h1{font-size:26px;letter-spacing:-1px;margin:6px 0}h2{font-size:17px}small,p,label{font-size:14px;color:#476573}article,section{background:white;border:1px solid #d8e4e4;border-radius:14px;padding:18px}article strong{font-size:22px;display:block;margin-top:7px}article small{display:block;margin-top:5px;font-size:13px}aside,fieldset{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr));gap:12px;margin:15px 0}fieldset{border:0;padding:0}legend{font-weight:700;padding:10px 0}button,input,select{font:inherit;border:1px solid #cddbdc;border-radius:8px;padding:8px 12px;background:white;color:#153c48}button{cursor:pointer;font-weight:650}button:disabled{opacity:.65;cursor:default}nav{margin:22px 0 10px;gap:6px}nav button{border:none;background:transparent}button[aria-pressed=true],button.primary{background:#046e62;color:white}input{min-width:0;max-width:100%}fieldset input{display:block;margin-top:5px;width:100%}table{border-collapse:collapse;width:100%;text-align:left;white-space:nowrap}th,td{padding:11px 12px;border-bottom:1px solid #e5eded}th{color:#55727d;background:#f5f8f8;font-size:13px}.scroll{overflow:auto;max-height:510px}th{position:sticky;top:0}.ok{color:#07745f}.warn{color:#a25109}.bad{color:#ac3330}output:not(:empty),#notice:not(:empty){display:block;background:#fff0d5;padding:12px;margin:12px 0;border-radius:8px}section[hidden]{display:none}#message{background:#ceefe6}footer{margin:18px 0;color:#637c84;font-size:13px}@media(max-width:580px){aside{grid-template-columns:1fr 1fr;gap:6px}article,section,main{padding:12px}nav button{padding:8px}article strong{font-size:18px}header span{margin-left:0}}
+</style>
+<header><div><b>LARIX</b> 현장 관리 콘솔<span id="identity">로컬 연결 중</span></div></header>
+<main><div class="bar"><h1>게이트웨이 상태</h1><small id="stamp"></small><button id="refresh">새로고침</button></div>
+<output role="alert" id="error"></output><div id="notice"></div><aside id="cards"></aside>
+<nav><button aria-pressed="true">센서 상태</button><button>미전송 데이터</button><button>수집 로그</button><button>통신 설정</button></nav>
+<output id="message" role="status"></output>
+<section><div class="bar"><input type="search" id="search" placeholder="센서 ID 검색" aria-label="센서 ID 검색"><label><input type="checkbox" id="problem"> 이상만 보기</label></div>
+<p>마지막 측정값을 표시합니다. 예정 주기의 두 배가 지나면 지연으로 표시합니다.</p><div class="scroll" id="sensors"></div></section>
+<section hidden><h2>전송 대기열</h2><p>보류 우선 최대 100개 · 재전송은 수집기가 처리합니다. 실패 원인을 먼저 확인하세요.</p><div class="scroll" id="pending"></div></section>
+<section hidden><div class="bar"><h2>최근 기록 100건</h2><select id="kind" aria-label="기록 종류"><option value="">전체</option></select></div><p>수집 시작 및 품질 변화, 연결 상태, 전송 오류와 설정 변경을 기록합니다.</p><div class="scroll" id="logs"></div></section>
+<section hidden><h2>현장 장비 통신 설정</h2><p>사용하지 않는 장비의 주소는 비워 두세요. 인증 정보가 등록된 MQTT 브로커의 주소와 포트는 보호됩니다. 변경 시 폴링과 구독이 잠시 중단될 수 있습니다.</p>
+<form id="config"><div id="fields"></div><button class="primary" disabled>변경 적용</button> <button type="button" id="reset">다시 불러오기</button> <small id="applied"></small></form></section>
+<footer>현장 PC에서만 실행 · 5초마다 갱신 · 실행 후 60분 만료 · 시간을 이 PC 기준으로 표시합니다.</footer></main>
+<script>
+const $=id=>document.getElementById(id),token=location.hash.slice(1),tabs=[...document.querySelectorAll('nav button')],panels=[...document.querySelectorAll('section')]
+history.replaceState(null,'','/')
+let data,revision,dirty=false,busy=false
+const kinds={sensor:'센서',service:'수집기',queue:'전송',link:'서버',plan:'동기화',config:'설정'}
+const node=(tag,text,cls='')=>{const el=document.createElement(tag);el.textContent=text;el.className=cls;return el}
+const when=t=>t?new Date(typeof t==='number'?t*1000:t).toLocaleString('ko-KR'):'—'
+for(const [k,v] of Object.entries(kinds))$('kind').add(new Option(v,k))
+for(const [title,fields] of [
+ ['Modbus TCP',{modbus:'장비 IPv4',modbus_port:'TCP 포트'}],
+ ['BACnet/IP',{bacnet:'장비 IPv4',bacnet_port:'UDP 포트',local:'로컬 IPv4'}],
+ ['MQTT · TLS',{mqtt:'브로커 호스트',mqtt_port:'TLS 포트',prefix:'허용 토픽 접두어'}]]){
+ const group=node('fieldset','');group.append(node('legend',title))
+ for(const [name,label] of Object.entries(fields)){
+  const item=node('label',label),input=node('input','');input.name=name
+  if(name.endsWith('_port'))Object.assign(input,{type:'number',min:1,max:65535,required:true})
+  item.append(input);group.append(item)
+ }
+ $('fields').append(group)
+}
+function table(id,labels,rows,empty){
+ const root=$(id);if(!rows.length){root.replaceChildren(node('p',empty));return}
+ const t=node('table',''),head=t.createTHead().insertRow(),body=t.createTBody()
+ for(const title of labels)head.append(node('th',title))
+ for(const row of rows){const tr=body.insertRow();for(const v of row)tr.insertCell().append(v??'—')}
+ root.replaceChildren(t)
+}
+function fill(){
+ if(!data)return
+ for(const [key,val] of Object.entries(data.fields)){
+  const field=$('config').elements.namedItem(key);field.value=val??''
+  field.readOnly=data.locked&&['mqtt','mqtt_port'].includes(key)
+ }
+ dirty=false;revision=data.revision;$('config').querySelector('button').disabled=false
+}
+function render(){
+ if(!data)return
+ const {gid,version,now,worker,link,sync,sensors,counts,queue,events}=data
+ const live=worker&&now-worker<45, online=link.code===200&&now-link.at<125,expired=!sync||now-sync>=86400
+ $('stamp').textContent=when(now)+' 기준';$('identity').textContent=gid+' · v'+version
+ $('notice').textContent=expired?'유효한 수집 설정이 없습니다. 중앙 서버 연결과 인증 상태를 확인하세요.':!online?'마지막 동기화 설정 만료 예정 '+when(sync+86400):''
+ const rows=sensors.map(s=>{
+  const last=s.last,st=!live?'수집기 확인':expired?'설정 만료':s.error||last?.quality==='comm_error'?'통신 오류':!last?'미수신':now-Date.parse(last.ts)/1000>2*s.seconds?'지연':'정상'
+  return [s.id,s.driver.toUpperCase(),node('b',st,st==='정상'?'ok':'warn'),last?.value,s.seconds+'초',when(last?.ts)]
+ })
+ $('cards').replaceChildren()
+ for(const [label,value,note,good] of [
+ ['수집기',live?'실행 중':'확인 필요',when(worker),live],
+ ['중앙 서버',online?'연결됨':link.code===401||link.code===403?'인증 거절':'미연결',when(link.at),online],
+ ['정상 / 배정 센서',rows.filter(r=>r[2].textContent==='정상').length+' / '+rows.length,'동기화 '+when(sync),!expired],
+ ['미전송',counts.total+'건','재시도 '+counts.retrying+' · 보류 '+counts.held,!counts.held]]){
+  const card=node('article',label);card.append(node('strong',value,good?'ok':'warn'),node('small',note));$('cards').append(card)
+ }
+ table('sensors',['센서 ID','통신','상태','측정값','주기','수집 시각'],rows.filter(r=>r[0].includes($('search').value.trim())&&(!$('problem').checked||r[2].textContent!=='정상')),'표시할 센서가 없습니다.')
+ table('pending',['메시지','센서','대기 시작','실패 횟수','원인','다음 처리'],queue.map(q=>{
+  const btn=node('button','보류 해제 후 재전송')
+  btn.onclick=()=>{if(confirm(q.id+' 원본을 재전송 대기열에 넣을까요?'))call('retry',{id:q.id})}
+  return [q.id.slice(0,8),q.points.join(', '),when(q.queued),q.attempts,q.reason,q.due===null?btn:q.due<=now?'대기':when(q.due)]
+ }),'미전송 데이터가 없습니다.')
+ table('logs',['시각','종류','내용'],events.filter(e=>!$('kind').value||e.kind===$('kind').value).map(e=>[when(e.at),kinds[e.kind],e.detail]),'표시할 기록이 없습니다.')
+ if(!dirty&&revision!==data.revision)fill()
+ $('applied').textContent=data.applied?'저장한 설정과 마지막 수집기 보고 일치':'적용 대기 중'
+}
+async function call(action='status',payload={}){
+ if(busy)return
+ busy=true
+ try{
+  const res=await fetch('/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-Session':token},body:JSON.stringify(payload)})
+  const d=await res.json()
+  if(d.error)throw Error(d.error)
+  data=d;$('error').textContent=''
+  if(action!=='status'){dirty=false;$('message').textContent=action==='settings'?'설정 저장 완료 · 적용 상태를 확인하세요.':'재전송 대기열에 넣었습니다.'}
+  render()
+ }catch(e){$('error').textContent='갱신 실패 · '+e.message+' 기존 표시값은 과거 기록입니다.'}
+ finally{busy=false}
+}
+tabs.forEach((btn,i)=>btn.onclick=()=>{tabs.forEach((b,k)=>{b.setAttribute('aria-pressed',k===i);panels[k].hidden=k!==i});$('message').textContent=''})
+$('config').oninput=()=>dirty=true
+$('config').onsubmit=e=>{e.preventDefault();if(confirm('현장 통신 설정을 변경할까요?'))call('settings',{revision,fields:Object.fromEntries(new FormData(e.target))})}
+$('reset').onclick=fill
+$('refresh').onclick=()=>call()
+$('search').oninput=$('problem').onchange=$('kind').onchange=render
+call();setInterval(()=>call(),5000)
+</script></html>
