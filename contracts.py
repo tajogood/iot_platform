@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from gateway.registers import ByteOrder, DataType, width
 from transport import POINT, CONTACT, ENERGY, TEMP
 
 BUILTINS = {
@@ -35,6 +36,8 @@ class Conversion(Strict):
 
 
 class EdgeInput(Strict):
+    data_type: DataType = "uint16"
+    byte_order: ByteOrder = "big"
     link: str = Field(default="",pattern=r"^([a-z][a-z0-9_-]{0,31})?$")
     driver: Literal["modbus","bacnet","mqtt","rtu"]
     function: Literal[3,4] = 4
@@ -42,6 +45,15 @@ class EdgeInput(Strict):
     device: int = Field(default=1, ge=1, le=247)
     topic: str = Field(default="", max_length=180, pattern=r"^[a-zA-Z0-9_./-]*$")
     multiplier: float = Field(default=1,gt=0,le=1000000)
+
+
+    @model_validator(mode="after")
+    def check_words(self):
+        if self.driver in ("rtu","modbus"):
+            width(self.data_type,self.byte_order,self.channel)
+        elif self.data_type!="uint16" or self.byte_order!="big":
+            raise ValueError("Modbus 센서만 데이터 형식을 지정할 수 있습니다")
+        return self
 
 
 class Sensor(Strict):

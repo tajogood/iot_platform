@@ -9,7 +9,7 @@ from queue import Queue, Empty
 import threading
 import time
 
-from gateway import local
+from gateway import local, registers
 from gateway.outbox import Outbox, utc
 
 
@@ -38,7 +38,7 @@ class Edge:
 
     def health(self):
         ready=serial_available()
-        return dict(rtu=ready,links={k:v["driver"] for k,v in self.config.get("links",{}).items()
+        return dict(typed_modbus=True,rtu=ready,links={k:v["driver"] for k,v in self.config.get("links",{}).items()
                                     if ready or v["driver"]!="rtu"},integrated=True,inputs=len(self.plan),errors=len(self.errors),
                     ota=self.ota,update_error=self.update_error)
 
@@ -85,6 +85,8 @@ class Edge:
 
     def modbus(self, spec):
         from pymodbus.client import ModbusTcpClient, ModbusSerialClient
+        kind,order=spec.get("data_type","uint16"),spec.get("byte_order","big")
+        count=registers.width(kind,order,spec["channel"])
         if spec.get("driver")=="rtu":
             bus=self.config["links"][spec["link"]]
             if bus["driver"]!="rtu" or not 1<=spec["device"]<=247:
@@ -101,10 +103,10 @@ class Edge:
                 # Each poll opens a new client, so leave a frame gap even across units.
                 time.sleep(max(0.00175,3.5*(9+(bus["parity"]!="N")+bus["stop"])/bus["baud"]))
             read={3:client.read_holding_registers,4:client.read_input_registers}[spec.get("function",4)]
-            result=read(spec["channel"],count=1,device_id=spec["device"])
+            result=read(spec["channel"],count=count,device_id=spec["device"])
             if result.isError():
                 raise OSError("Modbus read")
-            return result.registers[0]
+            return registers.decode(result.registers,kind,order)
         finally:
             client.close()
 

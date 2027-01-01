@@ -14,6 +14,7 @@ from psycopg.types.json import Jsonb
 from pydantic import Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from gateway.registers import DataType, ByteOrder, width, decode
 from contracts import Conversion, Sensor, Strict
 from server.direct import convert, number_at
 from server.gateways import Batch, PushReading
@@ -36,7 +37,8 @@ class Metric(Strict):
     path: str = Field(default="value",max_length=120,pattern=r"^[^\s.]+(\.[^\s.]+){0,7}$")
     register: int = Field(default=0,ge=0,le=65535)
     function: Literal[3,4] = 4
-    data_type: Literal["uint16"] = "uint16"
+    data_type: DataType = "uint16"
+    byte_order: ByteOrder = "big"
     conversion: Conversion = Field(default_factory=Conversion)
 
 
@@ -70,7 +72,19 @@ def validate(p):
     for field in ["code","label"]+(["register"] if p.protocol=="modbus" or p.protocol in FIELD else []):
         if len({getattr(m,field) for m in p.metrics})!=len(p.metrics):
             raise HTTPException(422,"항목 코드, 이름 또는 레지스터가 중복되었습니다")
+    occupied=set()
     for m in p.metrics:
+        if p.protocol in FIELD:
+            try:
+                count=width(m.data_type,m.byte_order,m.register)
+            except ValueError as exc:
+                raise HTTPException(422,m.label+" · "+str(exc)) from exc
+            for address in range(m.register,m.register+count):
+                if address in occupied:
+                    raise HTTPException(422,m.label+" · 레지스터 범위 중복")
+                occupied.add(address)
+        elif m.data_type!="uint16" or m.byte_order!="big":
+            raise HTTPException(422,"현장 Modbus 전용 형식입니다")
         if m.function==3 and p.protocol!="edge-rtu":
             raise HTTPException(422,"FC03은 현장 RTU만 지원합니다")
         if p.protocol=="modbus" and m.register>999:
@@ -98,9 +112,19 @@ def preview(item:Preview):
     for m in p.metrics:
         try:
             if p.protocol=="modbus" or p.protocol in FIELD:
-                raw=number_at(data,str(m.register))
-                if p.protocol in FIELD and (not 0<=raw<=65535 or raw!=int(raw)):
-                    raise HTTPException(422,m.label+" · 원본값은 0~65535 정수입니다")
+                if p.protocol in FIELD:
+                    words=[]
+                    for i in range(width(m.data_type,m.byte_order,m.register)):
+                        addr=str(m.register+i)
+                        if not isinstance(data,dict) or addr not in data:
+                            raise HTTPException(422,m.label+" · 주소 "+addr+" 원본값이 필요합니다")
+                        words.append(data[addr])
+                    try:
+                        raw=decode(words,m.data_type,m.byte_order)
+                    except ValueError as exc:
+                        raise HTTPException(422,m.label+" · "+str(exc)) from exc
+                else:
+                    raw=number_at(data,str(m.register))
                 value=raw*m.conversion.factor
                 if not math.isfinite(value):
                     raise ValueError()
@@ -179,7 +203,7 @@ def expand(p,item):
                 raise HTTPException(422,"현장 게이트웨이와 회선을 지정하세요")
             options=dict(source="push",address=0,gateway_id=item.gateway_id,unit=m.unit,
                          edge=dict(driver=FIELD[p.protocol],link=item.link,device=item.device,
-                                   channel=m.register,function=m.function,multiplier=m.conversion.factor))
+                                   channel=m.register,data_type=m.data_type,byte_order=m.byte_order,function=m.function,multiplier=m.conversion.factor))
         elif p.protocol=="modbus":
             options=dict(source="modbus",address=item.address+m.register,scale=m.conversion.factor,unit=m.unit)
         else:
@@ -196,10 +220,12 @@ def expand(p,item):
 def check_route(db,p,item):
     if p.protocol not in FIELD:
         return
-    row=db.execute("""SELECT q.body->'remote'->'links' AS links
+    row=db.execute("""SELECT q.body->'remote'->'links' AS links,q.body->'remote'->>'typed_modbus' AS typed
         FROM push_gateways g LEFT JOIN push_queue_status q USING(site_id,gateway_id)
         WHERE g.site_id=%s AND g.gateway_id=%s AND g.enabled FOR SHARE OF g""",
         (SITE,item.gateway_id)).fetchone()
+    if row and row["typed"]!="true" and any(m.data_type!="uint16" or m.byte_order!="big" for m in p.metrics):
+        raise HTTPException(422,"게이트웨이 v1.6 이상 상태 보고가 필요합니다")
     if not row or (item.link and (row["links"] or {}).get(item.link)!=FIELD[p.protocol]):
         raise HTTPException(422,"활성 게이트웨이와 최근 보고된 장비 ID 및 통신 방식을 확인하세요")
 

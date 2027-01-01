@@ -1,7 +1,7 @@
 import {version} from './agentPackages'
 import * as React from 'react'
 import {useEffect,useState} from 'react'
-type Health={rtu?:boolean,links?:Record<string,string>,integrated?:boolean,inputs?:number,errors?:number,ota?:boolean,update_error?:string,version?:string,system?:string,release?:string,arch?:string,cpu:number|null,memory:number|null,free:number,total:number,uptime:number,period:number,boot:string,can_restart:boolean,events:[number,string][]}
+type Health={typed_modbus?:boolean,rtu?:boolean,links?:Record<string,string>,integrated?:boolean,inputs?:number,errors?:number,ota?:boolean,update_error?:string,version?:string,system?:string,release?:string,arch?:string,cpu:number|null,memory:number|null,free:number,total:number,uptime:number,period:number,boot:string,can_restart:boolean,events:[number,string][]}
 type Job={target?:string,id:string,action:string,status:string,actor:string,reason:string,period:number,previous:number,created:string,finished:string|null}
 type Data={target?:string,report?:{health?:Health,stale:boolean,received_at:string},jobs:Job[],trial?:boolean,logs?:{kind:string,happened_at:string}[]}
 const events:Record<string,string>={started:'프로그램 시작',online:'통신 연결',offline:'통신 단절',configured:'설정 적용',settings_error:'설정 적용 오류'}
@@ -45,7 +45,8 @@ export function Remote({gid,api}:{gid:string,api:(path:string,method?:string,bod
       <div className="meta"><b>{gid==='gw-01'?'MQTT 수집기':h.integrated?'통합 에이전트':'HTTP 전송기'} · {h.version?'v'+h.version:'버전 미보고'}</b>　{[h.system,h.release,h.arch].filter(Boolean).join(' · ')}
         {gid!=='gw-01'&&h.version&&<div>{h.version===version?'배포 버전과 일치':'배포 버전 v'+version+'과 다름 · 상단 다운로드에서 확인하세요.'}</div>}
       </div>
-      {h.integrated&&h.version==='1.5.0'&&!h.rtu&&<p>RTU 비활성 · 수집기 실행 환경에 pyserial 3.5를 설치한 뒤 수집기를 다시 시작하세요.</p>}
+      {h.integrated&&(h.version==='1.5.0'||h.typed_modbus)&&!h.rtu&&<p>RTU 비활성 · 수집기 실행 환경에 pyserial 3.5를 설치한 뒤 수집기를 다시 시작하세요.</p>}
+      {h.integrated&&<p>Modbus 형식 · {h.typed_modbus?'16·32비트 정수 및 FLOAT32':'기본 UINT16 · 확장 형식은 v1.6 이상 필요'}</p>}
       {h.links&&<details><summary>추가 현장 장비 · {Object.keys(h.links).length}대</summary>
         {Object.entries(h.links).map(([id,driver])=><div key={id}>{id} · {driver==='modbus'?'Modbus TCP':driver==='rtu'?'Modbus RTU · RS-485':'BACnet/IP'}</div>)}
         <p>현장 콘솔에서 관리합니다. 통신 주소는 현장 PC에만 저장됩니다.</p></details>}

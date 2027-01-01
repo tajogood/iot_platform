@@ -52,6 +52,16 @@ class Offline(unittest.TestCase):
         edge.sync(200,dict(inputs=self.rows),None,None)
         self.assertFalse(self.start(dict(self.cfg,key="new")).plan)
 
+    def test_typed_plan_is_hidden_from_legacy_agents(self):
+        self.rows[0]["edge"].update(data_type="float32",byte_order="word")
+        self.edge.sync(200,dict(inputs=self.rows),None,None)
+        self.assertEqual(local.get(self.db,"plan"),{})
+        self.assertEqual(local.get(self.db,"linked_plan"),{})
+        self.assertEqual(self.status()["sensors"][0]["byte_order"],"word")
+        self.assertEqual(self.start(self.cfg).plan,self.rows)
+        self.edge.sync(403,None,None,None)
+        self.assertFalse(self.start(self.cfg).plan)
+
     def test_last_value_and_retry(self):
         self.edge.save(self.box,dict(self.rows[0],edge=dict(multiplier=.1)),200,utc())
         mid,body,_=self.box.next_due()

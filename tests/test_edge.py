@@ -38,13 +38,19 @@ class EdgeChecks(unittest.TestCase):
         class Meter(socketserver.StreamRequestHandler):
             def handle(self):
                 req=self.rfile.read(12)
-                if req[6:]==bytes([1,4,0,17,0,1]):
+                if req[6:]==bytes([1,4,0,17,0,2]):
+                    self.wfile.write(req[:4]+bytes([0,7,1,4,4,0,0,0x41,0xbc]))
+                elif req[6:]==bytes([1,4,0,17,0,1]):
                     self.wfile.write(req[:4]+bytes([0,5,1,4,2,0,210]))
         with socketserver.TCPServer(("127.0.0.1",0),Meter) as meter:
             t=Thread(target=meter.handle_request,daemon=True)
             t.start()
             edge=Edge(self.folder,"gw-02",dict(modbus="127.0.0.1",modbus_port=meter.server_address[1]))
             self.assertEqual(edge.modbus(dict(channel=17,device=1)),210)
+            t.join(3)
+            t=Thread(target=meter.handle_request,daemon=True)
+            t.start()
+            self.assertEqual(edge.modbus(dict(channel=17,device=1,data_type="float32",byte_order="word")),23.5)
             t.join(3)
 
     @unittest.skipUnless(sys.platform.startswith("linux"),"Linux PTY")
@@ -72,7 +78,7 @@ class EdgeChecks(unittest.TestCase):
                         return
                     req+=os.read(master,8-len(req))
                 requests.append(req)
-                reply=frame(req[:2]+bytes([2,0,val]))
+                reply=frame(req[:2]+(bytes([4,0,1,0,val]) if val==190 else bytes([2,0,val])))
                 if val==255:
                     reply=reply[:-1]+bytes([reply[-1]^1])
                 os.write(master,reply)
@@ -81,12 +87,13 @@ class EdgeChecks(unittest.TestCase):
         pairs=[(1,3),(2,4),(3,4),(4,3)]
         plan=[dict(point_id="site.a.room.m"+str(unit),seconds=60,edge=dict(driver="rtu",link="line1",
               channel=17,device=unit,function=fc,multiplier=0.1)) for unit,fc in pairs]
+        plan[-1]["edge"].update(data_type="uint32",multiplier=1)
         edge.sync(200,dict(inputs=plan),None,self.agent)
         asyncio.run(edge.cycle(box))
         thread.join(5)
-        self.assertEqual(requests,[frame(bytes([unit,fc,0,17,0,1])) for unit,fc in pairs])
+        self.assertEqual(requests,[frame(bytes([unit,fc,0,17,0,2 if unit==4 else 1])) for unit,fc in pairs])
         rows=[json.loads(x[0])["readings"][0] for x in box.db.execute("SELECT body FROM pending ORDER BY rowid")]
-        self.assertEqual([r["value"] for r in rows],[17.5,23.8,None,19.0])
+        self.assertEqual([r["value"] for r in rows],[17.5,23.8,None,65726])
         self.assertEqual(rows[2]["quality"],"comm_error")
         self.assertEqual(edge.errors,{"site.a.room.m3"})
 
@@ -153,7 +160,9 @@ class EdgeChecks(unittest.TestCase):
         class Meter(socketserver.StreamRequestHandler):
             def handle(self):
                 req=self.rfile.read(12)
-                if req[6:]==bytes([1,4,0,17,0,1]):
+                if req[6:]==bytes([1,4,0,17,0,2]):
+                    self.wfile.write(req[:4]+bytes([0,7,1,4,4,0,0,0x41,0xbc]))
+                elif req[6:]==bytes([1,4,0,17,0,1]):
                     self.wfile.write(req[:4]+bytes([0,5,1,4,2,0,self.server.value]))
         links={}
         with ExitStack() as stack:

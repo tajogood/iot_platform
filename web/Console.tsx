@@ -1,5 +1,6 @@
 import {Diagnostics} from './Diagnostics'
 import {useDevices} from './DeviceTree'
+import {RegisterFormat,describe} from './RegisterFormat'
 import { Profiles } from './Profiles'
 import { Discovery, type Candidate } from './Discovery'
 import { Bulk } from './Bulk'
@@ -353,7 +354,7 @@ function Manage({ tab }: { tab: number }) {
       source:(source==='direct'||source==='mqtt'||edge)?'push':source,
       ...(source==='mqtt'?{gateway_id:'_mqtt',topic:val('topic'),value_path:val('value_path')}:{}),
       ...(source==='direct'?{gateway_id:'_direct',value_path:val('value_path')}:{}),
-      ...(edge?{edge:{driver:source.slice(5),link:val('edgeLink'),channel:num('channel'),device:val('device')?num('device'):1,...(source==='edge-rtu'?{function:num('function')}:{}),topic:val('edgeTopic'),multiplier:num('multiplier')}}:{}),
+      ...(edge?{edge:{driver:source.slice(5),link:val('edgeLink'),channel:num('channel'),...(val('data_type')?{data_type:val('data_type'),byte_order:val('byte_order')}:{}),device:val('device')?num('device'):1,...(source==='edge-rtu'?{function:num('function')}:{}),topic:val('edgeTopic'),multiplier:num('multiplier')}}:{}),
       ...(source==='push'||edge?{gateway_id:val('gateway')} : {}),
       address: num('address'),
       unit: val('unit'),
@@ -771,9 +772,10 @@ function Manage({ tab }: { tab: number }) {
                   {source==='edge-mqtt'?input('정확한 토픽 (숫자 본문)','edgeTopic','text','larix/temp'):
                     source==='edge-rtu'?<label>레지스터 주소 (0부터)<input name="channel" type="number" min={0} max={65535} required defaultValue={0}/></label>:input(source==='edge-modbus'?'입력 레지스터 (0부터)':'Analog Value 번호','channel','number','0')}
                   {source==='edge-rtu'&&<label>읽기 방식<select name="function" defaultValue="4"><option value="4">FC04 · 입력 레지스터</option><option value="3">FC03 · 보유 레지스터</option></select></label>}
+                  {['edge-modbus','edge-rtu'].includes(source)&&<RegisterFormat key={source}/>}
                   {['edge-modbus','edge-rtu'].includes(source)&&<label>장치 번호 (1~247)<input name="device" type="number" min={1} max={247} required defaultValue={1}/></label>}
                   {input('측정값 배율','multiplier','number','1')}
-                  {source==='edge-rtu'?<p>v1.5 이상 · 현장 콘솔에서 RS-485 회선을 먼저 등록하세요. 같은 회선의 장비는 장치 번호로 구분합니다. 부호 없는 16비트 값 1개를 읽어 배율을 적용합니다.</p>:<p>통합 에이전트 v1.1 이상이 필요합니다. 등록하면 다음 상태 보고부터 시험 수집합니다. MQTT 주기는 예상 수신 간격입니다.</p>}
+                  {source==='edge-rtu'?<p>v1.5 이상 · 현장 콘솔에서 RS-485 회선을 먼저 등록하세요. 같은 회선의 장비는 장치 번호로 구분합니다. 기본 UINT16 · AB 이외의 형식은 v1.6 이상이 필요합니다.</p>:source==='edge-modbus'?<p>FC04 · 기본 UINT16 · AB 이외의 형식은 v1.6 이상이 필요합니다.</p>:<p>통합 에이전트 v1.1 이상이 필요합니다. 등록하면 다음 상태 보고부터 시험 수집합니다. MQTT 주기는 예상 수신 간격입니다.</p>}
                 </>}
                 {input('단위', 'unit', 'text', candidate?'':'degC')}
                 {input('주기 (초)', 'period', 'number', '60')}
@@ -858,7 +860,7 @@ function Manage({ tab }: { tab: number }) {
             rows={visible.map((r: Item) => [
               r.name,
               states[r.state],
-              r.spec.edge?r.spec.gateway_id+' · '+r.spec.edge.driver+' · '+(r.spec.edge.link||'기본')+' · '+(r.spec.edge.topic||r.spec.edge.channel):r.spec.gateway_id==='_mqtt'?'MQTT · '+r.spec.topic:r.spec.gateway_id==='_direct'?'센서 직접 PUSH':r.spec.source==='push'?r.spec.gateway_id+' · HTTP PUSH':'gw-01 · '+r.spec.source+' 폴링',
+              r.spec.edge?r.spec.gateway_id+' · '+r.spec.edge.driver+' · '+(r.spec.edge.link||'기본')+' · '+(r.spec.edge.topic||r.spec.edge.channel)+(['rtu','modbus'].includes(r.spec.edge.driver)?' · '+describe(r.spec.edge):''):r.spec.gateway_id==='_mqtt'?'MQTT · '+r.spec.topic:r.spec.gateway_id==='_direct'?'센서 직접 PUSH':r.spec.source==='push'?r.spec.gateway_id+' · HTTP PUSH':'gw-01 · '+r.spec.source+' 폴링',
               r.value==null?'—':r.value+' '+r.spec.unit,
               when(r.received_at),
               r.spec.interval_s + '초',

@@ -58,9 +58,9 @@ def run(folder):
               unit="degC",address=0,edge=dict(driver="modbus",channel=17))
     res=c.post("/api/v1/manage/sensors",json=spec,headers=headers)
     assert res.status_code==200 and res.json()["state"]=="testing",res.text
-    def inputs(links=None,rtu=False):
+    def inputs(links=None,rtu=False,typed=False):
         body=dict(pending=0,retrying=0,held=0,recovered=0,oldest_s=0,last_ack=None,
-                  remote=dict(agent.status(),integrated=True,links=links,rtu=rtu))
+                  remote=dict(agent.status(),integrated=True,links=links,rtu=rtu,typed_modbus=typed))
         return c.post(hb,json=body,headers={"X-Gateway-Key":"local"}).json()["inputs"]
     assert inputs()[0]["edge"]["channel"]==17
     second=dict(spec,name="Second",point_id="site.a.c.temp",edge=dict(spec["edge"],link="meter-b"))
@@ -112,6 +112,22 @@ def run(folder):
     tid=post("",tcp)["id"]
     post(f"/{tid}/deploy",dict(row,revision=1,prefix="site.c.e",name="Tcp",link="meter-b",testing=True))
     assert any(r["point_id"]=="site.c.e.temp" and r["edge"]["link"]=="meter-b" for r in inputs(buses,True))
+    signed=dict(profile["metrics"][0],data_type="int16")
+    power=dict(profile["metrics"][1],register=18,data_type="float32",byte_order="word")
+    industrial=dict(profile,model="Mixed",metrics=[signed,power])
+    sample=dict(profile=industrial,sample='{"17":65511,"18":0,"19":16828}')
+    assert [x["value"] for x in post("/preview",sample)]==[-2.5,23.5]
+    post("/preview",dict(sample,sample='{"17":0,"18":1}'),422)
+    post("",dict(industrial,metrics=[dict(power,register=65535)]),422)
+    post("",dict(industrial,metrics=[power,dict(signed,register=19)]),422)
+    pid=post("",industrial)["id"]
+    device=dict(row,revision=1,prefix="site.t.x",device=11,name="Mixed",testing=True)
+    post(f"/{pid}/deploy",device,422)
+    inputs(buses,True,True)
+    post(f"/{pid}/deploy",device)
+    assert not any(r["point_id"].startswith("site.t.") for r in inputs(buses,True))
+    assert [r["edge"]["data_type"] for r in inputs(buses,True,True) if r["point_id"].startswith("site.t.")]==["float32","int16"]
+    print("Typed preview, overlap, rollout and rollback isolation passed")
     print("Modbus TCP/RTU profile preview, deployment and batch validation passed")
     print("RTU validation and driver filtering passed")
     print("Gateway link registration and legacy filtering passed")

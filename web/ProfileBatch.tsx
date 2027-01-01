@@ -1,8 +1,9 @@
+import {describe} from './RegisterFormat'
 import * as React from 'react'
 import {useState} from 'react'
 
 type Model={manufacturer:string,model:string,protocol:string,interval_s:number,
-  metrics:{code:string,label:string,unit:string,path:string,register:number,function?:number}[]}
+  metrics:{code:string,label:string,unit:string,path:string,register:number,function?:number,data_type?:string,byte_order?:string}[]}
 type Result={errors:string[],keys:Record<string,string>,count:number,registered:boolean}
 
 export function ProfileBatch({model,send,close}:{model:Model,send:(body:object)=>Promise<Result>,close:()=>void}){
@@ -64,7 +65,7 @@ export function ProfileBatch({model,send,close}:{model:Model,send:(body:object)=
         <table><thead><tr><th>행</th><th>생성될 센서 ID</th><th>이름</th><th>단위</th><th>통신 설정</th></tr></thead>
         <tbody>{items.flatMap((r,i)=>model.metrics.map(m=><tr key={i+'-'+m.code}>
           <td>{i+1}</td><td>{r.prefix}.{m.code}</td><td>{r.name} · {m.label}</td><td>{m.unit}</td>
-          <td>{edge?[r.gateway_id,r.link||'기본','#'+r.device,'FC0'+(m.function??4),m.register].join(' / '):mod?Number(r.address)+m.register:(mqtt?r.topic:'HTTP PUSH')+' / '+m.path}</td>
+          <td>{edge?[r.gateway_id,r.link||'기본','#'+r.device,'FC0'+(m.function??4),m.register,describe(m)].join(' / '):mod?Number(r.address)+m.register:(mqtt?r.topic:'HTTP PUSH')+' / '+m.path}</td>
         </tr>))}</tbody></table></div>}
       {[...issues,...checked?.errors||[],error].filter(Boolean).map((v,i)=><div key={i} role="alert">{v}</div>)}
       {ready&&<p className="converted">검증 완료 · 센서 {checked.count}개 · {testing?'시험 수집':'등록 대기'}</p>}

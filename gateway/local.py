@@ -4,6 +4,7 @@ import json
 import time
 
 from gateway.remote import VERSION
+from gateway.registers import extended
 
 
 def schema(db):
@@ -43,8 +44,14 @@ def identity(cfg):
     return hashlib.sha256(json.dumps([cfg.get(k) for k in ("base","gid","key")]).encode()).hexdigest()
 
 
+def cached_plan(db):
+    return get(db,"typed_plan") or get(db,"linked_plan") or get(db,"plan",{})
+
+
 def restore(db,edge):
-    plan=get(db,"linked_plan") or get(db,"plan",{})
+    if get(db,"version")!=VERSION:
+        put(db,"typed_plan",{})
+    plan=cached_plan(db)
     left=plan.get("at",0)+86400-time.time()
     with db:
         if 0<left<=86400 and plan.get("owner")==identity(edge.config):
@@ -53,6 +60,7 @@ def restore(db,edge):
         else:
             put(db,"plan",{})
             put(db,"linked_plan",{})
+            put(db,"typed_plan",{})
         log(db,"service","수집기 시작 · v"+VERSION+" · 복구 센서 "+str(len(edge.plan))+"개")
         put(db,"version",VERSION)
         put(db,"heartbeat",{})
@@ -65,16 +73,21 @@ def heartbeat(db,edge,code):
         if old.get("code")!=code:
             log(db,"link","중앙 서버 연결" if code==200 else "연결 실패 · "+str(code or "네트워크"))
         if code==200:
-            old_plan=get(db,"linked_plan") or get(db,"plan",{})
+            old_plan=cached_plan(db)
             if old_plan.get("rows")!=edge.plan:
                 log(db,"plan","설정 동기화 · 센서 "+str(len(edge.plan))+"개")
             # On rollback, older readers must never poll a named device on the default address.
             named=any(row["edge"].get("link") for row in edge.plan)
-            put(db,"plan" if named else "linked_plan",{})
-            put(db,"linked_plan" if named else "plan",dict(at=now,owner=identity(edge.config),rows=edge.plan))
+            typed=any(extended(row["edge"]) for row in edge.plan)
+            key="typed_plan" if typed else "linked_plan" if named else "plan"
+            for name in ("plan","linked_plan","typed_plan"):
+                if name!=key:
+                    put(db,name,{})
+            put(db,key,dict(at=now,owner=identity(edge.config),rows=edge.plan))
         elif code in (401,403):
             put(db,"plan",{})
             put(db,"linked_plan",{})
+            put(db,"typed_plan",{})
         put(db,"heartbeat",dict(at=now,code=code))
 
 

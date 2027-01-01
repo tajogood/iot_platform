@@ -173,7 +173,9 @@ def heartbeat(gid:str, x_gateway_key:str=Header(default=""), report:QueueReport|
                         AND jsonb_typeof(spec->'edge')='object' AND state IN ('testing','operating')
                         AND (coalesce(spec->'edge'->>'link','')='' OR %s)
                         AND (spec->'edge'->>'driver'!='rtu' OR %s)
-                        ORDER BY point_id""",(SITE,gid,report.remote.links is not None,report.remote.rtu)).fetchall()
+                        AND (%s OR (coalesce(spec->'edge'->>'data_type','uint16')='uint16'
+                             AND coalesce(spec->'edge'->>'byte_order','big')='big'))
+                        ORDER BY point_id""",(SITE,gid,report.remote.links is not None,report.remote.rtu,report.remote.typed_modbus)).fetchall()
                 return result
     return {"ok":True}
 

@@ -12,7 +12,7 @@ import sys
 import time
 import webbrowser
 
-from gateway.local import get, log, put
+from gateway.local import cached_plan, get, log, put
 from gateway.upgrade import write
 
 ROOT=Path.home()/".larix-iot"
@@ -81,7 +81,7 @@ def change(db,cfg,body):
     rev=secrets.token_hex(12)
     with db:
         db.execute("BEGIN IMMEDIATE")
-        for row in get(db,"linked_plan",{}).get("rows",[]):
+        for row in cached_plan(db).get("rows",[]):
             edge=row["edge"]
             if edge.get("link") and links.get(edge["link"],{}).get("driver")!=edge["driver"]:
                 raise ValueError()
@@ -102,12 +102,13 @@ def retry(db,mid):
 def status(db,cfg):
     now=time.time()
     worker=get(db,"worker",{})
-    plan=get(db,"linked_plan") or get(db,"plan",{})
+    plan=cached_plan(db)
     sensors=[]
     last={r["point"]:dict(r) for r in db.execute("SELECT * FROM local_last")}
     for r in plan.get("rows",[]):
         pid=r["point_id"]
-        sensors.append(dict(id=pid,device=r["edge"].get("device",1),channel=r["edge"].get("channel"),function=r["edge"].get("function",4),link=r["edge"].get("link",""),driver=r["edge"]["driver"],seconds=r["seconds"],
+        sensors.append(dict(id=pid,data_type=r["edge"].get("data_type","uint16"),
+                            byte_order=r["edge"].get("byte_order","big"),device=r["edge"].get("device",1),channel=r["edge"].get("channel"),function=r["edge"].get("function",4),link=r["edge"].get("link",""),driver=r["edge"]["driver"],seconds=r["seconds"],
                             error=pid in worker.get("errors",[]),last=last.get(pid)))
     counts=db.execute("""SELECT count(*) AS total,count(CASE WHEN due IS NULL THEN 1 END) AS held,
            count(CASE WHEN due IS NOT NULL AND attempts>0 THEN 1 END) AS retrying FROM pending""").fetchone()

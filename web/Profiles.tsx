@@ -1,9 +1,10 @@
+import {RegisterFormat,describe,words} from './RegisterFormat'
 import {ProfileBatch} from './ProfileBatch'
 import * as React from 'react'
 import {useState} from 'react'
 import './profiles.css'
 
-type Metric={code:string,label:string,unit:string,path:string,register:number,function?:number,data_type?:string,
+type Metric={code:string,label:string,unit:string,path:string,register:number,function?:number,data_type?:string,byte_order?:string,
   conversion:{operation:string,operand:string,factor:number,offset:number}}
 type Definition={manufacturer:string,model:string,protocol:string,interval_s:number,metrics:Metric[]}
 type Profile={id:number,revision:number,config:Definition}
@@ -20,6 +21,14 @@ const initial=():Definition=>({manufacturer:'',model:'',protocol:'http',interval
 const base='sensors/profiles'
 const example='{"env":{"temp":23.5,"rh":62}}'
 
+function registers(metrics:Metric[]){
+  const raw:Record<number,number>={}
+  for(const m of metrics){
+    raw[m.register]=10
+    if(words(m)===2)raw[m.register+1]=0
+  }
+  return JSON.stringify(raw)
+}
 const field=(protocol:string)=>protocol==='edge-modbus'||protocol==='edge-rtu'
 function Connection({gateways,protocol}:{gateways:Gateway[],protocol:string}){
   const [gid,choose]=useState('')
@@ -58,7 +67,7 @@ export function Profiles({api,refresh}:{api:(path:string,method?:string,body?:an
   async function reload(){load(await api(base))}
   function open(p:Profile|null){
     edit(p);set(p?.config||initial());choose(undefined);display('');notify('');fail('')
-    sample(p&&field(p.config.protocol)?JSON.stringify(Object.fromEntries(p.config.metrics.map(m=>[m.register,10]))):p?.config.protocol==='modbus'?'{"0":235,"1":62}':example)
+    sample(p&&field(p.config.protocol)?registers(p.config.metrics):p?.config.protocol==='modbus'?'{"0":235,"1":62}':example)
   }
   function patch(v:Partial<Definition>){set({...draft,...v});display('')}
   function update(i:number,v:Partial<Metric>){
@@ -118,6 +127,14 @@ export function Profiles({api,refresh}:{api:(path:string,method?:string,body?:an
       <b>{editing?'수정한 설정은 새로 등록할 장비에만 적용됩니다.':'온습도 예시에서 시작하거나 항목을 변경하세요.'}</b>
       {!editing&&<div className="profileBar">
         <b>측정 항목 템플릿</b>
+        {onsite&&<button type="button" onClick={()=>{
+          const metrics=[
+            {...metric('temp','온도','degC','value',0),data_type:'int16',conversion:{...metric().conversion,factor:0.1}},
+            {...metric('energy','누적 전력량','kWh','value',1),data_type:'uint32'},
+            {...metric('power','순시 전력','kW','value',3),data_type:'float32'}]
+          patch({metrics})
+          sample('{"0":65511,"1":1,"2":190,"3":16828,"4":0}')
+        }}>음수·32비트 예시</button>}
         {['온습도','공기질','전력','접점'].map((label,i)=><button type="button" key={label} onClick={()=>{
           const metrics=[initial().metrics,[metric('co2','이산화탄소','ppm','co2',2),metric('pm25','미세먼지','ug/m3','pm25',4)],
             [metric('power','소비 전력','kW','power',3)],[metric('door','문 열림','bool','door')]][i]
@@ -130,13 +147,13 @@ export function Profiles({api,refresh}:{api:(path:string,method?:string,body?:an
         <label>모델명<input required maxLength={50} value={draft.model} onChange={e=>patch({model:e.target.value})}/></label>
         <label>프로파일 통신<select value={draft.protocol} onChange={e=>{
           const protocol=e.target.value
-          sample(field(protocol)?JSON.stringify(Object.fromEntries(draft.metrics.map(m=>[m.register,10]))):protocol==='modbus'?'{"0":235,"1":62}':example)
-          patch({protocol,metrics:draft.metrics.map(m=>protocol==='modbus'||field(protocol)?{...m,function:4,path:'value',conversion:{
-            factor:Math.abs(m.conversion.factor),offset:0,operation:'value',operand:''}}:{...m,function:4})})
+          sample(field(protocol)?registers(draft.metrics):protocol==='modbus'?'{"0":235,"1":62}':example)
+          patch({protocol,metrics:draft.metrics.map(m=>protocol==='modbus'||field(protocol)?{...m,...(field(protocol)?{}:{data_type:'uint16',byte_order:'big'}),function:4,path:'value',conversion:{
+            factor:Math.abs(m.conversion.factor),offset:0,operation:'value',operand:''}}:{...m,function:4,data_type:'uint16',byte_order:'big'})})
         }}>{Object.entries(protocols).map(([k,v])=><option value={k} key={k}>{v}</option>)}</select></label>
         <label>측정 주기 (초)<input type="number" required min={1} max={3600} defaultValue={draft.interval_s} onChange={e=>patch({interval_s:+e.target.value})}/></label>
       </div>
-      <div>{onsite?'장비 매뉴얼의 0 기준 주소를 입력하세요. 원본은 부호 없는 16비트 정수(UINT16)이며 양수 배율을 곱합니다.':modbus?'기준 주소에 상대 주소를 더합니다. 모의 장비의 단위 규칙과 양수 배율을 사용하세요.':
+      <div>{onsite?'장비 매뉴얼의 0 기준 주소를 입력하세요. 확장 형식은 v1.6 이상이 필요합니다. 32비트는 연속된 주소 두 개를 사용합니다. 변환 후 배율을 곱합니다.':modbus?'기준 주소에 상대 주소를 더합니다. 모의 장비의 단위 규칙과 양수 배율을 사용하세요.':
         '먼저 두 JSON 경로의 값을 연산합니다. 결과에 배율을 곱하고 보정값을 더합니다.'}</div>
       {draft.metrics.map((m,i)=>{
         const c=m.conversion
@@ -149,9 +166,10 @@ export function Profiles({api,refresh}:{api:(path:string,method?:string,body?:an
             <label>항목명<input required maxLength={36} value={m.label} onChange={e=>update(i,{label:e.target.value})}/></label>
             <label>결과 단위<select value={m.unit} onChange={e=>update(i,{unit:e.target.value,...(e.target.value==='bool'?{conversion:metric().conversion}:{})})}>
               {units.map(u=><option key={u}>{u}</option>)}</select></label>
+            {onsite&&<RegisterFormat value={{data_type:m.data_type,byte_order:m.byte_order}} onChange={f=>update(i,f)}/>}
             {onsite&&<label>읽기 방식<select value={m.function??4} disabled={draft.protocol!=='edge-rtu'} onChange={e=>update(i,{function:+e.target.value})}>
               <option value={4}>FC04 · 입력</option>{draft.protocol==='edge-rtu'&&<option value={3}>FC03 · 보유</option>}</select></label>}
-            {modbus?<label>{onsite?'레지스터 주소':'상대 주소'}<input type="number" min={0} max={onsite?65535:999} required value={m.register} onChange={e=>update(i,{register:+e.target.value})}/></label>:
+            {modbus?<label>{onsite?'레지스터 주소':'상대 주소'}<input type="number" min={0} max={onsite?65536-words(m):999} required value={m.register} onChange={e=>update(i,{register:+e.target.value})}/></label>:
               <label>원본 경로<input required maxLength={120} value={m.path} onChange={e=>update(i,{path:e.target.value})}/></label>}
             {!modbus&&m.unit!=='bool'&&<>
               <label>연산<select value={c.operation} onChange={e=>convert({operation:e.target.value,operand:''})}>
@@ -163,7 +181,9 @@ export function Profiles({api,refresh}:{api:(path:string,method?:string,body?:an
           </div>
         </div>
       })}
-      <button type="button" disabled={draft.metrics.length>=32} onClick={()=>patch({metrics:[...draft.metrics,metric('','','degC','value',draft.metrics.length)]})}>+ 측정 항목</button>
+      <button type="button" disabled={draft.metrics.length>=32} onClick={()=>patch({metrics:[...draft.metrics,metric('','','degC','value',onsite?Math.max(...draft.metrics.map(m=>m.register+words(m))):draft.metrics.length)]})}>+ 측정 항목</button>
+      {onsite&&<div className="profileBar"><span>주소별 원본 정수(0~65535)를 입력하세요. FLOAT32 · ABCD 예시 {'{"0":16828,"1":0}'} → 23.5</span>
+        <button type="button" onClick={()=>{sample(registers(draft.metrics));display('')}}>현재 주소로 시험값 초기화</button></div>}
       <label>시험 JSON{onsite?' · 레지스터 주소별 원본값':modbus?' · 상대 주소별 원본값':''}<textarea rows={3} maxLength={65536} value={raw} onChange={e=>{sample(e.target.value);display('')}}/></label>
       {result&&<div className="converted">{result}</div>}
       <button value="test">변환 시험</button><button value="save">프로파일 저장</button>
@@ -172,8 +192,8 @@ export function Profiles({api,refresh}:{api:(path:string,method?:string,body?:an
     </form>}
     {selected&&<form onSubmit={e=>{e.preventDefault();const form=e.currentTarget;void run(()=>deploy(form,selected))}}>
       <b>{selected.config.manufacturer} · {selected.config.model}　v{selected.revision}</b>
-      {field(selected.config.protocol)&&<div className="converted">{protocols[selected.config.protocol]} · {selected.config.interval_s}초 · UINT16
-        {selected.config.metrics.map(m=><div key={m.code}>{m.label} · FC0{m.function??4} / {m.register} × {m.conversion.factor} {m.unit}</div>)}</div>}
+      {field(selected.config.protocol)&&<div className="converted">{protocols[selected.config.protocol]} · {selected.config.interval_s}초
+        {selected.config.metrics.map(m=><div key={m.code}>{m.label} · {describe(m)} · FC0{m.function??4} / {m.register} × {m.conversion.factor} {m.unit}</div>)}</div>}
       <div>{selected.config.metrics.map(m=>m.code+' ('+m.unit+')').join(' · ')}</div>
       <div className="profileGrid">
         <label>장비 ID (3구간)<input name="prefix" required placeholder="farm.house1.env" maxLength={110}/></label>

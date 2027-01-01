@@ -105,7 +105,7 @@ function render(){
  $('notice').textContent=expired?'유효한 수집 설정이 없습니다. 중앙 서버 연결과 인증 상태를 확인하세요.':!online?'마지막 동기화 설정 만료 예정 '+when(sync+86400):''
  const rows=sensors.map(s=>{
   const last=s.last,st=!live?'수집기 확인':expired?'설정 만료':s.error||last?.quality==='comm_error'?'통신 오류':!last?'미수신':now-Date.parse(last.ts)/1000>2*s.seconds?'지연':'정상'
-  return [s.id,s.driver.toUpperCase()+' · '+(s.link||'기본')+(s.driver==='rtu'?' · #'+s.device+' FC0'+s.function+' / '+s.channel:''),node('b',st,st==='정상'?'ok':'warn'),last?.value,s.seconds+'초',when(last?.ts)]
+  return [s.id,s.driver.toUpperCase()+' · '+(s.link||'기본')+(['rtu','modbus'].includes(s.driver)?' · #'+s.device+' FC0'+s.function+' / '+s.channel+' · '+s.data_type.toUpperCase()+' '+(s.data_type.endsWith('16')?{big:'AB',byte:'BA'}:{big:'ABCD',byte:'BADC',word:'CDAB',little:'DCBA'})[s.byte_order]:''),node('b',st,st==='정상'?'ok':'warn'),last?.value,s.seconds+'초',when(last?.ts)]
  })
  $('cards').replaceChildren()
  for(const [label,value,note,good] of [

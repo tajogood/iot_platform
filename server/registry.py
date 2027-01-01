@@ -95,6 +95,10 @@ def record(db,spec,state,actor,reason,create=False):
         "SELECT 1 FROM push_gateways WHERE site_id=%s AND gateway_id=%s",
         (SITE,spec.gateway_id)).fetchone():
         raise HTTPException(422,"등록된 게이트웨이를 선택하세요")
+    if spec.edge and (spec.edge.data_type!="uint16" or spec.edge.byte_order!="big") and (create or state in ("testing","operating")):
+        if not db.execute("""SELECT 1 FROM push_queue_status WHERE site_id=%s AND gateway_id=%s
+                           AND body->'remote'->>'typed_modbus'='true'""",(SITE,spec.gateway_id)).fetchone():
+            raise HTTPException(422,"게이트웨이 v1.6 이상으로 업데이트하고 상태 보고 후 다시 시도하세요")
     if spec.edge and spec.edge.link and (create or state in ("testing","operating")):
         status=db.execute("""SELECT body->'remote'->'links' AS links FROM push_queue_status
                             WHERE site_id=%s AND gateway_id=%s""",(SITE,spec.gateway_id)).fetchone()
