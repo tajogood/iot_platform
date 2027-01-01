@@ -1,3 +1,4 @@
+import {Remote} from './Remote'
 import {Diagnostics} from './Diagnostics'
 import {useDevices} from './DeviceTree'
 import { Controls } from './Controls'
@@ -45,6 +46,7 @@ export function Gateways(){
   const [manual,ask]=useState(false)
   const [selected,select]=useState('')
   const [control,toggle]=useState('')
+  const [remote,inspect]=useState('')
   async function api(path='',method='GET',body?:unknown){
     const headers:Record<string,string>={'Content-Type':'application/json','X-Sensor-Console':'1'}
     if(credentials){
@@ -136,6 +138,8 @@ export function Gateways(){
       <div className="sensorHead"><b>{r.name} · {r.gateway_id}</b><span className={r.status==='연결됨'?'online':''}>{r.status}</span></div>
       <div className="meta">{r.protocol}　{r.location||'위치 미지정'}　·　마지막 수신 {date(r.last_seen)}　·　지연 기준 {r.timeout_s}초</div>
       <DeliverySummary gateway={r}/>
+      <button aria-expanded={remote===r.gateway_id} onClick={()=>inspect(remote===r.gateway_id?"":r.gateway_id)}>원격 관리</button>
+      {remote===r.gateway_id&&<Remote gid={r.gateway_id} api={api}/>}
       <button onClick={()=>select(selected===r.gateway_id?'':r.gateway_id)} aria-expanded={selected===r.gateway_id}>연결 센서 {r.points.length}개 {selected===r.gateway_id?'접기':'보기'}</button>
       {r.protocol!=='MQTT'&&<>
         <button aria-expanded={control===r.gateway_id} onClick={()=>toggle(control===r.gateway_id?'':r.gateway_id)}>장비 제어</button>

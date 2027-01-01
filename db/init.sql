@@ -364,3 +364,12 @@ JOIN inventory_assignments a ON a.site_id=p.site_id AND a.asset=CASE
     ELSE 'gateway:'||coalesce(p.spec->>'gateway_id','gw-01') END
 JOIN inventory_nodes z ON z.site_id=a.site_id AND z.id=a.zone_id AND z.depth=3
 JOIN inventory_nodes f ON f.site_id=z.site_id AND f.id=z.parent_id AND f.depth=2;
+
+CREATE TABLE IF NOT EXISTS agent_jobs (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), site_id text NOT NULL, gateway_id text NOT NULL,
+    action text NOT NULL, period int NOT NULL, previous int NOT NULL, boot uuid NOT NULL,
+    actor text NOT NULL, reason text NOT NULL, created timestamptz NOT NULL DEFAULT clock_timestamp(),
+    expires timestamptz NOT NULL DEFAULT clock_timestamp()+interval '150 seconds',
+    status text NOT NULL DEFAULT 'pending', finished timestamptz
+);
+CREATE INDEX IF NOT EXISTS agent_history ON agent_jobs(site_id,gateway_id,created DESC);

@@ -1,0 +1,64 @@
+import * as React from 'react'
+import {useEffect,useState} from 'react'
+type Health={cpu:number|null,memory:number|null,free:number,total:number,uptime:number,period:number,boot:string,can_restart:boolean,events:[number,string][]}
+type Job={id:string,action:string,status:string,actor:string,reason:string,period:number,previous:number,created:string,finished:string|null}
+type Data={report?:{health?:Health,stale:boolean,received_at:string},jobs:Job[],trial?:boolean,logs?:{kind:string,happened_at:string}[]}
+const events:Record<string,string>={started:'프로그램 시작',online:'통신 연결',offline:'통신 단절',configured:'설정 적용',settings_error:'설정 적용 오류'}
+const stages:Record<string,string>={pending:'장비 확인 대기',expired:'확인 시간 초과',applied:'적용 확인',cancelled:'취소'}
+const when=(t:string|number)=>new Date(t).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'})
+const gb=(n:number)=>(n/1073741824).toFixed(1)
+export function Remote({gid,api}:{gid:string,api:(path:string,method?:string,body?:unknown)=>Promise<Data>}){
+  const [data,set]=useState<Data>(),[error,fail]=useState(''),[note,say]=useState(''),[busy,lock]=useState(false),[tick,refresh]=useState(0)
+  const path='/'+gid+'/remote'
+  useEffect(()=>{
+    let live=true,timer:number
+    async function load(){
+      try{const d=await api(path);if(live){set(d);fail('')}}
+      catch(e){if(live)fail((e as Error).message)}
+      if(live)timer=window.setTimeout(load,5000)
+    }
+    void load()
+    return ()=>{live=false;clearTimeout(timer)}
+  },[gid,tick])
+  const h=data?.report?.health
+  const disabled=busy||!!error||!h||data?.report?.stale||data?.jobs.some(j=>j.status==='pending')
+  async function submit(period:number,restart=false){
+    if(!h||disabled)return
+    const reason=prompt('작업 사유를 입력하세요 (최대 120자)')?.trim()
+    if(!reason)return
+    if(reason.length>120){say('사유는 120자 이하로 입력하세요.');return}
+    if(!confirm(gid+' · '+(restart?'프로그램을 재시작합니다. 수집이 잠시 중단될 수 있습니다.':'상태 보고 주기를 '+period+'초로 변경합니다.')+' 계속할까요?'))return
+    lock(true);say('')
+    try{await api(path,'POST',{action:restart?'restart':'configure',period,previous:h.period,boot:h.boot,reason})
+      say('요청 접수 · 다음 상태 보고에서 전달합니다. 적용 결과는 작업 이력을 확인하세요.');refresh(t=>t+1)
+    }catch(e){say((e as Error).message)}
+    finally{lock(false)}
+  }
+  return <div className="outputs">
+    <div className="top"><b>원격 관리 · {gid}</b><small>5초마다 조회</small></div>
+    {error&&<p role="alert">{error}</p>}
+    {!data&&!error&&'보고 조회 중…'}
+    {data?.trial&&<p>체험판은 실제 장비에 연결되지 않습니다. 등록된 장비의 작업 기록을 확인할 수 있습니다.</p>}
+    {data&&!h&&<p>장비 상태 보고 대기 · 수집기 또는 HTTP 전송 프로그램을 연결하면 자원 사용량과 설정이 표시됩니다.</p>}
+    {h&&<><div className="meta">마지막 보고 {when(data!.report!.received_at)} · {data?.report?.stale?'보고 지연':'통신 정상'} · 실행 {Math.floor(h.uptime/60)}분</div>
+      <div className="teamRoles"><div>CPU<b>{h.cpu==null?'측정 대기':h.cpu+'%'}</b></div><div>메모리<b>{h.memory==null?'미지원':h.memory+'%'}</b></div>
+      <div>디스크 여유<b>{gb(h.free)} / {gb(h.total)} GiB</b></div></div>
+      <div className="alert-tools">상태 보고 주기 · 현재 {h.period}초
+        {[10,30,60].map(n=><button key={n} disabled={disabled||n===h.period} onClick={()=>void submit(n)}>{n}초</button>)}
+        <button disabled={disabled||!h.can_restart} onClick={()=>void submit(h.period,true)}>프로그램 재시작</button>
+      </div>
+      <p>센서 수집 주기는 유지됩니다. {h.can_restart?'':'재시작은 현장에서 허용해야 합니다.'}</p>
+    </>}
+    <div role="status">{note}</div>
+    <b>최근 장비 이벤트</b>
+    {h?.events.slice().reverse().map(([t,e],i)=><div className="meta" key={i}>{when(t*1000)} · {events[e]||e}</div>)}
+    {data?.logs?.map((l,i)=><div key={i}>{when(l.happened_at)} · {l.kind}</div>)}
+    {!h?.events.length&&!data?.logs?.length&&<p>수신된 이벤트가 없습니다.</p>}
+    <b>원격 작업 이력 · 이전 설정 복원</b>
+    {data?.jobs.map(j=><div className="outputLine" key={j.id}>
+      <div>{when(j.created)} · {j.actor} · {j.action==='restart'?'재시작':j.previous+'초 → '+j.period+'초'} · {stages[j.status]}<br/>{j.reason} {j.finished&&when(j.finished)}</div>
+      {j.action==='configure'&&j.status==='applied'&&<button disabled={disabled||h?.period===j.previous} onClick={()=>void submit(j.previous)}>{j.previous}초로 복원</button>}
+    </div>)}
+    {!data?.jobs.length&&<p>작업 이력이 없습니다.</p>}
+  </div>
+}

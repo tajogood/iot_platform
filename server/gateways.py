@@ -13,6 +13,7 @@ from pydantic import Field, AwareDatetime
 
 from contracts import Strict
 from server.ingest import Reading, connect, store_message
+from server.remote import Health, exchange
 from server.registry import admin, log, manage
 from transport import GATEWAY, SITE
 
@@ -39,6 +40,7 @@ def digest(token):
 
 
 class QueueReport(Strict):
+    remote: Health | None = None
     pending: int = Field(ge=0)
     retrying: int = Field(ge=0)
     held: int = Field(ge=0)
@@ -67,7 +69,7 @@ def listing():
             body=report["body"]
             if "pending" in body and report["gateway_id"] in by_id:
                 by_id[report["gateway_id"]]["queue"]={
-                    **{k:body[k] for k in QueueReport.model_fields if k in body},
+                    **{k:body[k] for k in QueueReport.model_fields if k in body and k!="remote"},
                     "reported_at":report["received_at"],
                     "stale":datetime.now(timezone.utc)-report["received_at"]>timedelta(seconds=125)}
         for row in rows:
@@ -120,6 +122,9 @@ def update(gid:str, item:Update, response: Response, actor=Depends(admin)):
             if item.action in ("pause","rotate","resume"):
                 from server.controls import reset_outputs
                 reset_outputs(db,gid)
+                db.execute("""UPDATE agent_jobs SET status='cancelled',finished=clock_timestamp()
+                    WHERE site_id=%s AND gateway_id=%s AND status='pending' AND expires>clock_timestamp()""",(SITE,gid))
+                db.execute("DELETE FROM push_queue_status WHERE site_id=%s AND gateway_id=%s",(SITE,gid))
             log(db,"gateway:"+gid,actor,item.action,item.model_dump())
     except UniqueViolation:
         raise HTTPException(409,"이미 사용 중인 이름입니다")
@@ -159,6 +164,8 @@ def heartbeat(gid:str, x_gateway_key:str=Header(default=""), report:QueueReport|
                 VALUES(%s,%s,%s) ON CONFLICT(site_id,gateway_id) DO UPDATE
                 SET body=excluded.body,received_at=clock_timestamp()""",
                 (SITE,gid,Jsonb(report.model_dump(mode="json"))))
+            if report.remote:
+                return {"ok":True,"agent_task":exchange(db,gid,report.remote)}
     return {"ok":True}
 
 

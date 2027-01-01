@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from gateway.remote import Agent
 from gateway.outbox import Outbox
 
 
@@ -63,14 +64,16 @@ def send_one(box, endpoint):
     return 2
 
 
-def run(box, endpoint):
+def run(box, endpoint, agent):
     report_at = 0
     failures = 0
     while True:
         try:
             if time.monotonic() >= report_at:
-                endpoint.post("heartbeat", json.dumps(box.stats()))
-                report_at = time.monotonic()+60
+                code, reply = endpoint.post("heartbeat", json.dumps(dict(**box.stats(), remote=agent.status())))
+                agent.log("online" if code==200 else "offline")
+                changed = agent.apply(reply.get("agent_task")) if code==200 else False
+                report_at = time.monotonic() + (0 if changed else agent.period)
             delay = send_one(box, endpoint)
             if delay >= 2:
                 failures = min(5, failures+1)
@@ -98,7 +101,7 @@ def main():
     box = Outbox(folder/("http-"+args.gateway+".db"), args.gateway)
     try:
         if args.action == "run":
-            run(box, Endpoint(os.environ["IOT_URL"], args.gateway, os.environ["GW_KEY"]))
+            run(box, Endpoint(os.environ["IOT_URL"], args.gateway, os.environ["GW_KEY"]), Agent(folder,args.gateway))
         elif args.action == "add":
             readings = json.load(sys.stdin)
             if not isinstance(readings, list) or not all(isinstance(r,dict) for r in readings):

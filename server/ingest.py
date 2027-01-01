@@ -11,7 +11,7 @@ import psycopg
 from psycopg.rows import dict_row
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from transport import ACK, DATA, ENERGY, GATEWAY, POINT, TEMP, CONTACT, SITE, STATUS
+from transport import CONFIG, ACK, DATA, ENERGY, GATEWAY, POINT, TEMP, CONTACT, SITE, STATUS
 
 
 class Reading(BaseModel):
@@ -119,6 +119,11 @@ class Receiver:
                             body=excluded.body,received_at=clock_timestamp()""",
                             (status["request_id"],packet.payload.decode()))
                         return
+                    if status.get("remote"):
+                        from server.remote import Health, exchange
+                        task=exchange(self.db,GATEWAY,Health.model_validate(status["remote"]))
+                        if task:
+                            client.publish(CONFIG,json.dumps({"agent_task":task}),qos=1)
                     self.db.execute("INSERT INTO gateway_status(site_id,gateway_id,body) "
                                     "VALUES (%s,%s,%s::jsonb)", (SITE, GATEWAY, packet.payload.decode()))
                     return

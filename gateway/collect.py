@@ -14,6 +14,7 @@ import time
 
 from gateway.drivers.bacnet import Temperature
 from gateway.drivers.modbus import client, sample
+from gateway.remote import Agent
 from gateway.outbox import Outbox, accept_ack, utc
 from transport import ACK, GATEWAY, POINT, CONTACT, TEMP, ENERGY, STATUS, start
 
@@ -108,20 +109,26 @@ async def collect(spec, outbox, devices, bac):
             sensor.close()
 
 
-async def report(box, mqtt, devices):
+async def report(box, mqtt, devices, agent, wake):
     started = time.monotonic()
     while True:
         if not mqtt.is_connected():
+            agent.log("offline")
             await asyncio.sleep(0.25)
             continue
+        agent.log("online")
         free = shutil.disk_usage(STATE).free
         body = dict(gateway_id=GATEWAY, sent_at=utc(), uptime_s=int(time.monotonic()-started),
-                    free_bytes=free, devices=devices, **box.stats(),
+                    free_bytes=free, devices=devices, remote=agent.status(), **box.stats(),
                     low_disk=free < 2*1024**3)
         if body["low_disk"]:
             logging.warning("남은 용량 2 GiB 미만")
         mqtt.publish(STATUS, json.dumps(body), qos=1)
-        await asyncio.sleep(60)
+        try:
+            await asyncio.wait_for(wake.wait(),agent.period)
+        except asyncio.TimeoutError:
+            pass
+        wake.clear()
 
 
 async def sender(path, mqtt, replies):
@@ -147,7 +154,7 @@ async def sender(path, mqtt, replies):
             await loop.run_in_executor(worker, box.db.close)
 
 
-async def configure(updates, mqtt, box, devices, bac):
+async def configure(updates, mqtt, box, devices, bac, agent, wake):
     path = STATE/"active.json"
     tasks = {}
     version = 0
@@ -187,6 +194,10 @@ async def configure(updates, mqtt, box, devices, bac):
             feedback={"request_id":"config","ok":False}
             try:
                 data=json.loads(payload)
+                if "agent_task" in data:
+                    if agent.apply(data["agent_task"]):
+                        wake.set()
+                    continue
                 if "request_id" in data:
                     feedback["request_id"]=str(uuid.UUID(data["request_id"]))
                     if not 0 < data["expires"]-time.time() <= 15:
@@ -222,6 +233,8 @@ async def run():
     devices={}
     path=STATE/"outbox.db"
     box=Outbox(path)
+    agent=Agent(STATE,GATEWAY)
+    wake=asyncio.Event()
     bac=Temperature()
 
     def receive(c,u,m):
@@ -232,8 +245,8 @@ async def run():
 
     mqtt=start(GATEWAY,(ACK,CONFIG),receive)
     try:
-        await asyncio.gather(sender(path,mqtt,box.replies),report(box,mqtt,devices),
-                             configure(updates,mqtt,box,devices,bac))
+        await asyncio.gather(sender(path,mqtt,box.replies),report(box,mqtt,devices,agent,wake),
+                             configure(updates,mqtt,box,devices,bac,agent,wake))
     finally:
         bac.close()
         mqtt.disconnect()

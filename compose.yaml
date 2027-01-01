@@ -59,6 +59,7 @@ services:
       BACNET_HOST: temperature
       BACNET_LOCAL: gateway
       WAIT_FOR_CONFIG: "yes"
+      ALLOW_AGENT_RESTART: "${ALLOW_AGENT_RESTART:-no}"
     volumes:
       - queue:/app/state
       - ./certs/gw-01:/app/certs:ro
