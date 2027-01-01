@@ -13,6 +13,37 @@ from gateway.outbox import Outbox
 def start():
     os.umask(0o077)
     folder = Path(os.environ.setdefault("GATEWAY_STATE", str(Path.home()/".larix-iot"/"state")))
+    if sys.argv[1:2] in (["--service"],["--check"]):
+        import json
+        from gateway.edge import Edge
+        root=Path.home()/".larix-iot"
+        cfg=json.loads((root/"site.json").read_text(encoding="utf8"))
+        if cfg.get("modbus"):
+            from pymodbus.client import ModbusTcpClient
+        if cfg.get("mqtt"):
+            import paho.mqtt.client
+        if cfg.get("bacnet"):
+            from bacpypes3.app import Application
+        if cfg.get("public_key"):
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+        if sys.argv[1]=="--check":
+            if sys.argv[2]!=VERSION:
+                sys.exit("Version mismatch")
+            return
+        gid=cfg["gid"]
+        folder=root/"state"
+        folder.mkdir(exist_ok=True)
+        agent=Agent(folder,gid)
+        if os.getenv("LARIX_CANDIDATE"):
+            agent.applied=os.environ["LARIX_CANDIDATE"]
+        agent.edge=Edge(folder,gid,cfg)
+        box=Outbox(folder/("http-"+gid+".db"),gid)
+        try:
+            agent.edge.start()
+            run(box,Endpoint(cfg["base"],gid,cfg["key"]),agent)
+        finally:
+            box.db.close()
+        return
     if sys.argv[1:]:
         main()
         return

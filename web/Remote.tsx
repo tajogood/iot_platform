@@ -1,9 +1,9 @@
 import {version} from './agentPackages'
 import * as React from 'react'
 import {useEffect,useState} from 'react'
-type Health={version?:string,system?:string,release?:string,arch?:string,cpu:number|null,memory:number|null,free:number,total:number,uptime:number,period:number,boot:string,can_restart:boolean,events:[number,string][]}
-type Job={id:string,action:string,status:string,actor:string,reason:string,period:number,previous:number,created:string,finished:string|null}
-type Data={report?:{health?:Health,stale:boolean,received_at:string},jobs:Job[],trial?:boolean,logs?:{kind:string,happened_at:string}[]}
+type Health={integrated?:boolean,inputs?:number,errors?:number,ota?:boolean,update_error?:string,version?:string,system?:string,release?:string,arch?:string,cpu:number|null,memory:number|null,free:number,total:number,uptime:number,period:number,boot:string,can_restart:boolean,events:[number,string][]}
+type Job={target?:string,id:string,action:string,status:string,actor:string,reason:string,period:number,previous:number,created:string,finished:string|null}
+type Data={target?:string,report?:{health?:Health,stale:boolean,received_at:string},jobs:Job[],trial?:boolean,logs?:{kind:string,happened_at:string}[]}
 const events:Record<string,string>={started:'프로그램 시작',online:'통신 연결',offline:'통신 단절',configured:'설정 적용',settings_error:'설정 적용 오류'}
 const stages:Record<string,string>={pending:'장비 확인 대기',expired:'확인 시간 초과',applied:'적용 확인',cancelled:'취소'}
 const when=(t:string|number)=>new Date(t).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'})
@@ -23,14 +23,14 @@ export function Remote({gid,api}:{gid:string,api:(path:string,method?:string,bod
   },[gid,tick])
   const h=data?.report?.health
   const disabled=busy||!!error||!h||data?.report?.stale||data?.jobs.some(j=>j.status==='pending')
-  async function submit(period:number,restart=false){
+  async function submit(period:number,restart=false,target?:string){
     if(!h||disabled)return
     const reason=prompt('작업 사유를 입력하세요 (최대 120자)')?.trim()
     if(!reason)return
     if(reason.length>120){say('사유는 120자 이하로 입력하세요.');return}
-    if(!confirm(gid+' · '+(restart?'프로그램을 재시작합니다. 수집이 잠시 중단될 수 있습니다.':'상태 보고 주기를 '+period+'초로 변경합니다.')+' 계속할까요?'))return
+    if(!confirm(gid+' · '+(target?'v'+target+'로 업데이트합니다. 수집이 잠시 중단됩니다.':restart?'프로그램을 재시작합니다. 수집이 잠시 중단될 수 있습니다.':'상태 보고 주기를 '+period+'초로 변경합니다.')+' 계속할까요?'))return
     lock(true);say('')
-    try{await api(path,'POST',{action:restart?'restart':'configure',period,previous:h.period,boot:h.boot,reason})
+    try{await api(path,'POST',{target,action:target?'update':restart?'restart':'configure',period,previous:h.period,boot:h.boot,reason})
       say('요청 접수 · 다음 상태 보고에서 전달합니다. 적용 결과는 작업 이력을 확인하세요.');refresh(t=>t+1)
     }catch(e){say((e as Error).message)}
     finally{lock(false)}
@@ -42,9 +42,13 @@ export function Remote({gid,api}:{gid:string,api:(path:string,method?:string,bod
     {data?.trial&&<p>체험판은 실제 장비에 연결되지 않습니다. 등록된 장비의 작업 기록을 확인할 수 있습니다.</p>}
     {data&&!h&&<p>장비 상태 보고 대기 · 수집기 또는 HTTP 전송 프로그램을 연결하면 자원 사용량과 설정이 표시됩니다.</p>}
     {h&&<><div className="meta">마지막 보고 {when(data!.report!.received_at)} · {data?.report?.stale?'보고 지연':'통신 정상'} · 실행 {Math.floor(h.uptime/60)}분</div>
-      <div className="meta"><b>{gid==='gw-01'?'MQTT 수집기':'HTTP 전송기'} · {h.version?'v'+h.version:'버전 미보고'}</b>　{[h.system,h.release,h.arch].filter(Boolean).join(' · ')}
+      <div className="meta"><b>{gid==='gw-01'?'MQTT 수집기':h.integrated?'통합 에이전트':'HTTP 전송기'} · {h.version?'v'+h.version:'버전 미보고'}</b>　{[h.system,h.release,h.arch].filter(Boolean).join(' · ')}
         {gid!=='gw-01'&&h.version&&<div>{h.version===version?'배포 버전과 일치':'배포 버전 v'+version+'과 다름 · 상단 다운로드에서 확인하세요.'}</div>}
       </div>
+      {h.integrated&&<div className="outputLine"><div>배정 센서 {h.inputs}개 · 수집 오류 {h.errors}개<br/>
+        {h.ota?(data?.target?'서명 패키지 있음':'배포 대기 중인 새 버전 없음'):'원격 업데이트 미설정'} {h.update_error}</div>
+        {data?.target&&<button disabled={disabled} onClick={()=>void submit(h.period,false,data.target)}>v{data.target} 업데이트</button>}
+      </div>}
       <div className="teamRoles"><div>CPU<b>{h.cpu==null?'측정 대기':h.cpu+'%'}</b></div><div>메모리<b>{h.memory==null?'미지원':h.memory+'%'}</b></div>
       <div>디스크 여유<b>{gb(h.free)} / {gb(h.total)} GiB</b></div></div>
       <div className="alert-tools">상태 보고 주기 · 현재 {h.period}초
@@ -60,7 +64,7 @@ export function Remote({gid,api}:{gid:string,api:(path:string,method?:string,bod
     {!h?.events.length&&!data?.logs?.length&&<p>수신된 이벤트가 없습니다.</p>}
     <b>원격 작업 이력 · 이전 설정 복원</b>
     {data?.jobs.map(j=><div className="outputLine" key={j.id}>
-      <div>{when(j.created)} · {j.actor} · {j.action==='restart'?'재시작':j.previous+'초 → '+j.period+'초'} · {stages[j.status]}<br/>{j.reason} {j.finished&&when(j.finished)}</div>
+      <div>{when(j.created)} · {j.actor} · {j.action==='update'?'업데이트 v'+j.target:j.action==='restart'?'재시작':j.previous+'초 → '+j.period+'초'} · {stages[j.status]}<br/>{j.reason} {j.finished&&when(j.finished)}</div>
       {j.action==='configure'&&j.status==='applied'&&<button disabled={disabled||h?.period===j.previous} onClick={()=>void submit(j.previous)}>{j.previous}초로 복원</button>}
     </div>)}
     {!data?.jobs.length&&<p>작업 이력이 없습니다.</p>}

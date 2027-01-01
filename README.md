@@ -409,3 +409,47 @@ JSON 예시 `{"env":{"temp":245,"rh":57,"ref":220}}`에서 아래 항목을 함�
 5. 버전 변경 시 이전 프로세스를 종료한 후 새 버전을 시작합니다. 복귀 시 새 프로세스를 종료하고 이전 버전을 실행합니다. 기본 대기열은 사용자 홈의 .larix-iot/state에 유지됩니다. 기존 소스 설치에서 이전할 때는 양쪽 프로세스에 GATEWAY_STATE로 기존 대기열의 절대 경로를 지정하세요. 동시에 전송기 두 개를 실행하지 마세요.
 
 배포 담당자는 패키지 내용이 변경될 때 gateway/remote.py의 VERSION을 올리고 저장소 루트에서 python packaging_http/build.py 로 web/agentPackages.ts를 재생성하세요. python -m unittest discover -s tests -p test_packages.py 로 포함 파일과 체크섬을 검증합니다. Linux에서는 임시 홈 설치와 로컬 HTTP 전송도 검사합니다. 현재 업데이트는 수동 방식이며 펌웨어 쓰기나 원격 자동 설치를 수행하지 않습니다.
+
+### 통합 현장 에이전트 1.1
+
+기존 HTTP 수동 전송 모드와 별도로 자동 수집을 지원합니다. 먼저 운영 서버와 웹을 업데이트하고 기존 DB에 다음 열을 추가하세요.
+
+```sql
+ALTER TABLE agent_jobs ADD COLUMN IF NOT EXISTS target text;
+```
+
+**현장 설치**
+
+1. 게이트웨이 관리에서 HTTP PUSH 장비를 등록하고 통합 패키지를 다운로드합니다. 기본 MQTT 장비 gw-01은 기존 Docker 경로를 유지합니다. Windows는 install.cmd, Linux와 macOS는 sh install.sh로 설치합니다. 동작 중인 수동 전송기는 대기열을 비운 후 종료하세요.
+2. 홈 디렉터리의 .larix-iot/1.1.0에서 아래 명령을 실행합니다. Windows에서는 python3 대신 py -3을 사용합니다. 시스템 Python에 설치가 제한된 경우 홈 아래의 별도 가상환경에서 같은 Python으로 설치와 서비스 등록을 수행하세요. OTA 후에도 해당 환경은 유지합니다.
+3. setup에 운영 서버의 HTTPS 주소와 장비 ID, 장비 키, 사용할 프로토콜별 현장 주소를 입력하세요. 장비 키 및 MQTT 비밀번호는 사용자 홈의 .larix-iot/site.json에 평문으로 저장됩니다. 전용 운영 계정으로 실행하고 이 파일과 폴더를 다른 사용자가 읽지 못하게 관리하세요. 백업이나 저장소에 포함하지 마세요. 자동 수집 대기열은 .larix-iot/state에 저장됩니다.
+4. run으로 연결 확인 후 Ctrl+C로 종료하고 enable로 자동 실행을 등록합니다. Linux systemd 사용자 서비스는 즉시 시작됩니다. 로그인 전 부팅 시점에도 시작하려면 운영자가 해당 계정에 linger를 설정해야 합니다. Windows 예약 작업과 macOS LaunchAgent는 로그인 기반입니다. disable은 자동 실행 등록을 해제하며 Windows에서 이미 실행 중인 작업은 작업 스케줄러에서 따로 종료하세요.
+
+```sh
+python3 -m pip install -r requirements.txt
+python3 service.py setup
+python3 service.py run
+# 수동 실행 종료 후
+python3 service.py enable
+```
+
+**센서 연동**
+
+센서 관리 → 센서 등록에서 현장 에이전트 통신 방식과 게이트웨이를 지정합니다. 단건 등록은 시험 상태로 시작합니다. 다음 상태 보고부터 시험·운영 센서만 동기화하며 점검·중지하면 다음 동기화 때 제외합니다. HTTP 수신이 거절되면 다음 인증 실패 보고에서 수집을 중지합니다. 통신 단절 시 실행 중인 프로세스는 최대 24시간 이전 설정을 사용합니다. 재시작 후에는 서버에서 설정을 새로 받아야 합니다. 대기열에 저장된 측정값은 HTTPS로 재전송합니다.
+
+| 방식 | 현장 설정 | 센서 입력 |
+|---|---|---|
+| Modbus TCP | 장비 한 대, 기본 502 | FC04 입력 레지스터 1개, 0부터 시작, 부호 없는 16비트, 장치 번호와 배율 |
+| BACnet/IP | 대상 IP 한 개, 기본 47808, 로컬 IPv4와 포트 47811 | Analog Value의 Present Value, 인스턴스 번호와 배율 |
+| MQTT | TLS 브로커 한 대, 기본 8883, 허용 접두어 기본 larix/ | 정확한 토픽, 숫자 본문 최대 256바이트, 보존 메시지 제외, QoS 1 구독 |
+
+site.json에서 modbus_port, bacnet_port, mqtt_port 및 MQTT CA 파일 경로 ca를 지정할 수 있습니다. 재시작 후 반영됩니다. 수집 주기는 순차 폴링 기준이며 장비 응답이 느리면 지연될 수 있습니다. MQTT 주기는 예상 간격입니다. MQTT 인메모리 버퍼는 1,024건으로 초과분은 유실될 수 있습니다.
+
+**관리자 원격 소프트웨어 업데이트**
+
+- 통합 모드의 setup에 신뢰하는 오프라인 배포자의 Ed25519 공개키(원시 32바이트의 Base64)를 입력한 경우에만 허용합니다. 장비 OS나 펌웨어는 변경하지 않습니다.
+- 배포자는 gateway/remote.py의 VERSION을 올리고 python packaging_http/build.py로 웹 다운로드를 재생성합니다. 별도 서명 환경에서 cryptography를 설치한 뒤 python packaging_http/sign.py /보호된경로/signing.pem /출력경로 로 OS별 ZIP과 sig를 생성합니다. 스크립트는 암호화되지 않은 Ed25519 PEM을 읽으므로 개인키는 오프라인 전용으로 보관하세요. 서버에는 ZIP과 sig만 복사합니다.
+- Compose의 releases 폴더는 서버 /app/releases에 읽기 전용으로 연결됩니다. 서버 코드 버전과 일치하는 더 높은 버전이 있으면 게이트웨이 관리 → 원격 관리에서 관리자에게 업데이트 버튼이 표시됩니다. 현장 장비는 서명과 대상 OS, 버전을 검증한 뒤 별도 디렉터리에 설치합니다. 새 의존성은 자동 설치하지 않습니다.
+- 새 프로세스가 90초 안에 정상 상태 보고 응답을 받지 못하면 이전 버전으로 복귀합니다. 이는 연결 검사이며 현장 센서의 물리적 정상 동작까지 보장하지 않습니다. 서비스 관리 프로그램은 최초 설치 경로를 계속 사용하므로 해당 폴더를 삭제하지 마세요. 설치 실패는 화면의 오류와 요청 이력에서 확인합니다.
+
+테스트는 저장소 루트에서 PYTHONPATH=. python -m unittest discover -s tests -p test_edge.py 로 실행합니다. 현장용 requirements.txt가 필요합니다. 테스트 서명 키는 임시 생성하며 실제 장비에 배포하지 않습니다.

@@ -10,7 +10,7 @@ import time
 from uuid import UUID, uuid4
 
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 
 def resources():
@@ -28,6 +28,7 @@ def resources():
 
 class Agent:
     def __init__(self, folder, gid):
+        self.edge = None
         self.file = Path(folder)/("remote-"+gid+".json")
         self.boot = str(uuid4())
         self.started = time.monotonic()
@@ -58,7 +59,7 @@ class Agent:
         if current:
             self.cpu = current
         disk = shutil.disk_usage(self.file.parent)
-        return dict(version=VERSION, system=platform.system()[:32], release=platform.release()[:96],
+        return dict(**(self.edge.health() if self.edge else {}),version=VERSION, system=platform.system()[:32], release=platform.release()[:96],
                     arch=platform.machine()[:32], boot=self.boot, applied=self.applied, period=self.period,
                     can_restart=self.restart_allowed, cpu=cpu, memory=memory,
                     free=disk.free, total=disk.total, uptime=int(time.monotonic()-self.started),

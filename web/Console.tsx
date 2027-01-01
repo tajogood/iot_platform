@@ -350,10 +350,11 @@ function Manage({ tab }: { tab: number }) {
     const spec = sensor?.spec || {
       point_id: val('point'),
       name: val('name'),
-      source:(source==='direct'||source==='mqtt')?'push':source,
+      source:(source==='direct'||source==='mqtt'||edge)?'push':source,
       ...(source==='mqtt'?{gateway_id:'_mqtt',topic:val('topic'),value_path:val('value_path')}:{}),
       ...(source==='direct'?{gateway_id:'_direct',value_path:val('value_path')}:{}),
-      ...(source==='push'?{gateway_id:val('gateway')} : {}),
+      ...(edge?{edge:{driver:source.slice(5),channel:num('channel'),device:num('device')||1,topic:val('edgeTopic'),multiplier:num('multiplier')}}:{}),
+      ...(source==='push'||edge?{gateway_id:val('gateway')} : {}),
       address: num('address'),
       unit: val('unit'),
       interval_s: num('period'),
@@ -401,7 +402,8 @@ function Manage({ tab }: { tab: number }) {
   }
   const direct = sensor?sensor.spec.gateway_id==='_direct':source==='direct'
   const mqtt = sensor?sensor.spec.gateway_id==='_mqtt':source==='mqtt'
-  const push = mqtt || direct || (sensor?.spec.source ?? source)==='push'
+  const edge = !sensor && source.startsWith("edge-")
+  const push = edge || mqtt || direct || (sensor?.spec.source ?? source)==='push'
   const options = !sensor
     ? push ? ['register'] : ['probe', 'register']
     : sensor.state === 'maintenance'
@@ -724,7 +726,7 @@ function Manage({ tab }: { tab: number }) {
             setEditing(true)
           }}/>
           <Bulk headers={manual?{'X-Actor':actor,'X-Admin-Key':key}:{'X-Sensor-Console':'1'}} refresh={()=>void run(load)}/>
-          <div className="sensorGuide">등록 후 관리 → 시험 전환을 실행하세요.
+          <div className="sensorGuide">현장 에이전트는 자동으로 시험을 시작합니다. 그 외에는 등록 후 관리 → 시험 전환을 실행하세요.
             기본 장비는 폴링 후 MQTT로 전송합니다. HTTP PUSH는 게이트웨이 또는 센서가 직접 전송합니다.</div>
           {limits && <Thresholds points={data.points} busy={busy} close={()=>{showLimits(false);M('')}} save={(pid,body)=>run(async()=>{
             await api('sensors/'+pid+'/thresholds','PUT',body)
@@ -757,9 +759,9 @@ function Manage({ tab }: { tab: number }) {
                 {input('이름', 'name')}
                 <label>
                   통신 방식
-                  <select value={source} onChange={(e) => {F(e.target.value);U(['direct','push','mqtt'].includes(e.target.value)?'register':'probe');M('')}}>
-                    {['modbus', 'bacnet', 'contact','push','direct','mqtt'].map((x) => (
-                      <option key={x} value={x}>{x==='mqtt'?'외부 MQTT 구독':x==='direct'?'센서 직접 PUSH':x==='push'?'게이트웨이 HTTP PUSH':x}</option>
+                  <select value={source} onChange={(e) => {F(e.target.value);U(e.target.value.startsWith('edge-')||['direct','push','mqtt'].includes(e.target.value)?'register':'probe');M('')}}>
+                    {['modbus', 'bacnet', 'contact','push','edge-modbus','edge-bacnet','edge-mqtt','direct','mqtt'].map((x) => (
+                      <option key={x} value={x}>{x==='edge-modbus'?'현장 에이전트 · Modbus TCP':x==='edge-bacnet'?'현장 에이전트 · BACnet/IP':x==='edge-mqtt'?'현장 에이전트 · MQTT 구독':x==='mqtt'?'외부 MQTT 구독':x==='direct'?'센서 직접 PUSH':x==='push'?'게이트웨이 HTTP PUSH':x}</option>
                     ))}
                   </select>
                 </label>
@@ -768,6 +770,13 @@ function Manage({ tab }: { tab: number }) {
                   <option value="">장비 선택</option>
                   {data.gateways.filter((g:Item)=>g.enabled&&g.protocol!=='MQTT').map((g:Item)=><option key={g.gateway_id} value={g.gateway_id}>{g.name} · {g.gateway_id}</option>)}
                 </select></label>:input('주소', 'address', 'number', '10')}
+                {edge&&<>
+                  {source==='edge-mqtt'?input('정확한 토픽 (숫자 본문)','edgeTopic','text','larix/temp'):
+                    input(source==='edge-modbus'?'입력 레지스터 (0부터)':'Analog Value 번호','channel','number','0')}
+                  {source==='edge-modbus'&&input('장치 번호 (1~247)','device','number','1')}
+                  {input('측정값 배율','multiplier','number','1')}
+                  <p>통합 에이전트 v1.1 이상이 필요합니다. 등록하면 다음 상태 보고부터 시험 수집합니다. MQTT 주기는 예상 수신 간격입니다.</p>
+                </>}
                 {input('단위', 'unit', 'text', candidate?'':'degC')}
                 {input('주기 (초)', 'period', 'number', '60')}
                 {!push && input('배율', 'scale', 'number', '0.1')}
@@ -851,7 +860,7 @@ function Manage({ tab }: { tab: number }) {
             rows={visible.map((r: Item) => [
               r.name,
               states[r.state],
-              r.spec.gateway_id==='_mqtt'?'MQTT · '+r.spec.topic:r.spec.gateway_id==='_direct'?'센서 직접 PUSH':r.spec.source==='push'?r.spec.gateway_id+' · HTTP PUSH':'gw-01 · '+r.spec.source+' 폴링',
+              r.spec.edge?r.spec.gateway_id+' · '+r.spec.edge.driver+' · '+(r.spec.edge.topic||r.spec.edge.channel):r.spec.gateway_id==='_mqtt'?'MQTT · '+r.spec.topic:r.spec.gateway_id==='_direct'?'센서 직접 PUSH':r.spec.source==='push'?r.spec.gateway_id+' · HTTP PUSH':'gw-01 · '+r.spec.source+' 폴링',
               r.value==null?'—':r.value+' '+r.spec.unit,
               when(r.received_at),
               r.spec.interval_s + '초',

@@ -37,7 +37,7 @@ class Endpoint:
             response = conn.getresponse()
             if response.status != 200:
                 return response.status, None
-            obj = json.loads(response.read(8192))
+            obj = json.loads(response.read(2_097_152))
             return 200, obj if isinstance(obj, dict) else {}
         except (OSError, http.client.HTTPException, ValueError):
             return 0, None
@@ -78,7 +78,10 @@ def run(box, endpoint, agent, interactive=False):
                     print("연결 확인 · 전송 대기 중 · 종료 Ctrl+C", flush=True)
                     interactive = False
                 agent.log("online" if code==200 else "offline")
-                changed = agent.apply(reply.get("agent_task")) if code==200 else False
+                task = reply.get("agent_task") if code==200 else None
+                if agent.edge:
+                    agent.edge.sync(code, reply, endpoint, agent)
+                changed = agent.apply(task) if task and task.get("action")!="update" else False
                 report_at = time.monotonic() + (0 if changed else agent.period)
             delay = send_one(box, endpoint)
             if delay >= 2:

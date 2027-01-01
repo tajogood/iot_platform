@@ -14,8 +14,8 @@ from gateway.remote import VERSION
 
 def build(system):
     files = {name:(ROOT/name).read_bytes() for name in
-             ("transport.py","gateway/remote.py","gateway/http_sender.py","gateway/outbox.py")}
-    for name in ("install.py","launcher.py"):
+             ("transport.py","gateway/remote.py","gateway/http_sender.py","gateway/outbox.py","gateway/edge.py","gateway/upgrade.py")}
+    for name in ("install.py","launcher.py","service.py","requirements.txt"):
         files[name]=(ROOT/"packaging_http"/name).read_bytes()
     files["gateway/__init__.py"]=b""
     files["target.txt"]=system.encode()

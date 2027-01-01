@@ -18,7 +18,7 @@ def install():
     root.mkdir(mode=0o700, exist_ok=True)
     dest = root/VERSION
     names = ["transport.py", "launcher.py", "gateway/__init__.py", "gateway/remote.py",
-             "gateway/http_sender.py", "gateway/outbox.py",
+             "service.py", "requirements.txt", "gateway/edge.py", "gateway/upgrade.py", "gateway/http_sender.py", "gateway/outbox.py",
              "start.cmd" if platform.system()=="Windows" else "start.sh"]
     if dest.exists():
         if any(not (dest/f).is_file() or (dest/f).read_bytes()!=(source/f).read_bytes() for f in names):

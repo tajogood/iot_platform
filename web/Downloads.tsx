@@ -6,7 +6,7 @@ type OS=keyof typeof targets
 export function Downloads({trial=false}:{trial?:boolean}){
   const [os,choose]=React.useState<OS>('Windows')
   const win=os==='Windows'
-  const file='larix-http-'+version+'-'+targets[os]+'.zip'
+  const file='larix-edge-'+version+'-'+targets[os]+'.zip'
   function download(){
     const bytes=Uint8Array.from(atob(packages[os].data),c=>c.charCodeAt(0))
     const a=document.createElement('a')
@@ -20,8 +20,8 @@ export function Downloads({trial=false}:{trial?:boolean}){
   return <details className="autoRules">
     <summary>게이트웨이 프로그램 다운로드 · v{version}</summary>
     <div className="outputs">
-      <b>HTTP 전송기 · 현장 PC용</b>
-      <p>별도 수집 프로그램이 넘긴 측정값을 저장하고 서버에 전송합니다. 연결이 끊기면 재시도합니다.</p>
+      <b>통합 에이전트 · 현장 PC용</b>
+      <p>Modbus TCP와 BACnet/IP를 읽고 MQTT를 구독해 HTTPS로 전송합니다. 연결이 끊기면 재시도합니다.</p>
       {trial&&<p><strong>체험판에서는 설치 파일만 받을 수 있습니다.</strong> 장비 연결에는 운영 서버와 해당 서버에서 발급한 키가 필요합니다.</p>}
       <div className="choices">
         <label>설치할 OS　<select value={os} onChange={e=>choose(e.target.value as OS)}>
@@ -33,15 +33,17 @@ export function Downloads({trial=false}:{trial?:boolean}){
       <ol>
         <li>운영 서버에서 HTTP PUSH 게이트웨이를 등록하고 장비 키를 보관하세요.</li>
         <li>압축을 풀고 {win?'install.cmd를 실행하세요.':'해당 폴더의 터미널에서 sh install.sh를 실행하세요.'}</li>
-        <li>기존 전송기를 종료하고 아래 명령으로 시작하세요.
-          <code>{win?'"%USERPROFILE%\\.larix-iot\\'+version+'\\start.cmd"':'sh ~/.larix-iot/'+version+'/start.sh'}</code></li>
-        <li>운영 서버 HTTPS 주소, 게이트웨이 ID, 장비 키를 입력하세요. 실행 창을 유지하고 원격 관리에서 버전을 확인하세요.</li>
+        <li>기존 전송기를 종료하고 설치된 폴더에서 아래 명령을 차례로 실행하세요.
+          <code style={{whiteSpace:'pre-wrap'}}>{(win?'cd /d "%USERPROFILE%\\.larix-iot\\'+version+'"':'cd ~/.larix-iot/'+version)+'\n'+['-m pip install -r requirements.txt','service.py setup','service.py enable'].map(cmd=>(win?'py -3 ':'python3 ')+cmd).join('\n')}</code></li>
+        <li>설정 시 운영 서버 주소, 장비 ID와 키, 현장 장비 주소를 입력하세요. 미사용 항목은 Enter로 건너뜁니다.</li>
+        <li>센서 관리에서 현장 에이전트 통신 방식을 선택하면 다음 상태 보고부터 시험 수집합니다.</li>
       </ol>
+      <p>{os==='Linux'?'systemd 사용자 서비스로 시작합니다. 로그인 전 부팅 실행은 linger 설정이 필요합니다.':'사용자 로그인 시 실행합니다.'} 수동 실행은 service.py run, 자동 실행 해제는 service.py disable을 사용하세요.</p>
       <details><summary>파일 검증과 업데이트</summary>
         SHA-256<code>{packages[os].sha}</code>
-        <p>새 버전은 별도 폴더에 설치됩니다. 이전 버전으로 돌아가려면 현재 프로그램을 종료하고 이전 폴더에서 시작하세요. 기존 사용자 지정 저장 경로는 GATEWAY_STATE로 유지하세요.</p>
+        <p>새 버전은 별도 폴더에 설치됩니다. 이전 버전으로 돌아가려면 현재 프로그램을 종료하고 이전 폴더에서 시작하세요. 통합 모드 저장소는 사용자 홈의 .larix-iot/state입니다. 기존 사용자 지정 대기열은 전송 완료 후 전환하세요.</p>
       </details>
-      <p className="meta">Modbus·BACnet 직접 폴링 및 MQTT 전송은 별도 Docker 수집기와 장비 인증서가 필요합니다.</p>
+      <p className="meta">원격 업데이트에는 현장 공개키와 운영 서버의 서명 패키지가 필요합니다. start 스크립트는 기존 HTTP 전송 전용입니다.</p>
     </div>
   </details>
 }

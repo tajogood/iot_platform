@@ -165,7 +165,14 @@ def heartbeat(gid:str, x_gateway_key:str=Header(default=""), report:QueueReport|
                 SET body=excluded.body,received_at=clock_timestamp()""",
                 (SITE,gid,Jsonb(report.model_dump(mode="json"))))
             if report.remote:
-                return {"ok":True,"agent_task":exchange(db,gid,report.remote)}
+                result={"ok":True,"agent_task":exchange(db,gid,report.remote)}
+                if report.remote.integrated:
+                    result["inputs"]=db.execute("""SELECT point_id, spec->'edge' AS edge,
+                        (spec->>'interval_s')::integer AS seconds FROM points
+                        WHERE site_id=%s AND source='push' AND spec->>'gateway_id'=%s
+                        AND jsonb_typeof(spec->'edge')='object' AND state IN ('testing','operating')
+                        ORDER BY point_id""",(SITE,gid)).fetchall()
+                return result
     return {"ok":True}
 
 
@@ -194,3 +201,23 @@ def ingest(gid:str,batch:Batch,x_gateway_key:str=Header(default="")):
         except ValueError as exc:
             raise HTTPException(409,str(exc))
     return {"message_id":mid}
+
+
+@inbound.post("/{gid}/release")
+def download_release(gid:str, job:UUID, x_gateway_key:str=Header(default="")):
+    import base64
+    from server.releases import available, release
+    from server.remote import snapshot
+    with connect() as db:
+        authenticate(db,gid,x_gateway_key)
+        row=snapshot(db,gid)
+        if not row or not row["health"]:
+            raise HTTPException(409,"장비 보고 필요")
+        health=Health.model_validate(row["health"])
+        target=available(health)
+        if not target or not db.execute("""SELECT 1 FROM agent_jobs WHERE site_id=%s AND gateway_id=%s
+            AND id=%s AND boot=%s AND action='update' AND status='pending' AND target=%s
+            AND expires>clock_timestamp()""",(SITE,gid,job,health.boot,target)).fetchone():
+            raise HTTPException(409,"유효한 업데이트 요청 없음")
+        path=release(health.system)
+        return dict(data=base64.b64encode(path.read_bytes()).decode(),signature=path.with_suffix(".sig").read_text().strip())

@@ -167,7 +167,7 @@ def issue_sensor_key(db,pid,response):
 @manage.post("/sensors")
 def create(spec:Sensor,response:Response,actor=Depends(admin)):
     with connect() as db:
-        result=record(db,spec,"registered",actor,"등록",True)
+        result=record(db,spec,"testing" if spec.edge else "registered",actor,"등록",True)
         if spec.gateway_id=="_direct":
             result["token"]=issue_sensor_key(db,spec.point_id,response)
         return result

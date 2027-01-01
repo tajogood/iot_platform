@@ -25,8 +25,10 @@ def run(folder):
     with connect() as db:
         if db.execute("SELECT 1 FROM pg_tables WHERE schemaname='public'").fetchone():
             raise RuntimeError("empty test database required")
-        for name in ("console_users","push_gateways","push_queue_status","agent_jobs","gateway_status","device_history"):
+        for name in ("points","point_configs","rule_progress","console_users","push_gateways","push_queue_status","agent_jobs","gateway_status","device_history"):
             db.execute(re.search(r"CREATE TABLE IF NOT EXISTS "+name+r"\s*\(.*?\);",sql,re.S).group())
+        db.execute("CREATE TABLE tenant_points(site_id text,point_id text,customer_id int)")
+        db.execute("ALTER TABLE agent_jobs ADD COLUMN IF NOT EXISTS target text")
         for stmt in re.findall(r'ALTER TABLE console_users ADD COLUMN [^;]+;',sql):
             db.execute(stmt)
         db.execute("""INSERT INTO push_gateways(site_id,gateway_id,name,location,token_digest,timeout_s)
@@ -51,6 +53,19 @@ def run(folder):
     assert heartbeat() is None
     health=c.get(path,headers=headers).json()["report"]["health"]
     assert health["version"]==VERSION and health["system"] and health["arch"]
+    spec=dict(name="Probe",point_id="site.a.b.temp",source="push",gateway_id="gw-02",
+              unit="degC",address=0,edge=dict(driver="modbus",channel=17))
+    res=c.post("/api/v1/manage/sensors",json=spec,headers=headers)
+    assert res.status_code==200 and res.json()["state"]=="testing",res.text
+    def inputs():
+        body=dict(pending=0,retrying=0,held=0,recovered=0,oldest_s=0,last_ack=None,
+                  remote=dict(agent.status(),integrated=True))
+        return c.post(hb,json=body,headers={"X-Gateway-Key":"local"}).json()["inputs"]
+    assert inputs()[0]["edge"]["channel"]==17
+    with connect() as db:
+        db.execute("UPDATE points SET state='maintenance'")
+    assert inputs()==[]
+    print("Registration and automatic plan removal passed")
     task=dict(action='configure',period=10,previous=60,boot=agent.boot,reason="test")
     def issue(**changes):
         return c.post(path,headers=headers,json={**task,**changes})
@@ -79,6 +94,27 @@ def run(folder):
     agent=Agent(folder,'gw-02')
     assert agent.period==10 and heartbeat() is None and state()=='applied'
     print("HTTP and restart confirmation passed")
+    os.environ["AGENT_RELEASE_DIR"]=folder
+    archive=Path(folder)/("Linux-"+VERSION+".zip")
+    archive.write_bytes(b"qa")
+    archive.with_suffix(".sig").write_text("qa")
+    def update_report(version):
+        body=dict(pending=0,retrying=0,held=0,recovered=0,oldest_s=0,last_ack=None,
+                  remote=dict(agent.status(),integrated=True,ota=True,system="Linux",version=version))
+        return c.post(hb,json=body,headers={"X-Gateway-Key":"local"}).json()["agent_task"]
+    update_report("1.0.0")
+    assert issue(action="update",target=VERSION,previous=10,boot=agent.boot).status_code==200
+    task_id=update_report("1.0.0")["id"]
+    url="/api/v1/gateways/gw-02/release?job="+task_id
+    assert c.post(url,headers={"X-Gateway-Key":"local"}).status_code==200
+    agent.boot=str(uuid4())
+    agent.applied=task_id
+    update_report("1.0.0")
+    assert state()=="pending"
+    update_report(VERSION)
+    assert state()=="applied"
+    assert c.post(url,headers={"X-Gateway-Key":"local"}).status_code==409
+    print("OTA delivery and target confirmation passed")
 
     path=f'/api/v1/manage/gateways/{GATEWAY}/remote'
     agent=Agent(folder,GATEWAY)

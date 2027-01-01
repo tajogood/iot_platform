@@ -1,0 +1,179 @@
+"""Site-local read-only drivers. The platform never supplies a network address."""
+import asyncio
+import json
+import logging
+import math
+import os
+from pathlib import Path
+from queue import Queue, Empty
+import threading
+import time
+
+from gateway.outbox import Outbox, utc
+
+
+class Edge:
+    def __init__(self, folder, gid, config):
+        self.folder, self.gid, self.config = folder, gid, config
+        self.plan = []
+        self.deadline = 0
+        self.errors = set()
+        self.update_error = os.getenv("LARIX_UPDATE_ERROR","")
+        self.ota = bool(config.get("public_key") and os.getenv("LARIX_MANAGED"))
+        self.events = Queue(maxsize=1024)
+        self.bus = None
+        self.bac = None
+        self.topics = set()
+        self.due = {}
+
+    def health(self):
+        return dict(integrated=True,inputs=len(self.plan),errors=len(self.errors),
+                    ota=self.ota,update_error=self.update_error)
+
+    def sync(self, code, reply, endpoint, agent):
+        if code in (401,403):
+            self.plan = []
+            self.deadline = 0
+        if code != 200:
+            return
+        self.plan = reply.get("inputs",[])
+        self.deadline = time.monotonic()+86400
+        if os.getenv("LARIX_MANAGED"):
+            from gateway.upgrade import confirm, stage
+            confirm(agent)
+            task = reply.get("agent_task")
+            if task and task["action"]=="update" and self.ota:
+                try:
+                    stage(endpoint,task,agent,self.config["public_key"])
+                except Exception:
+                    self.update_error="서명 또는 설치 검증 실패"
+                    logging.exception("Update rejected")
+
+    def start(self):
+        def worker():
+            while True:
+                try:
+                    asyncio.run(self.collect())
+                except Exception:
+                    logging.exception("Collection interrupted")
+                    time.sleep(5)
+        threading.Thread(target=worker,daemon=True).start()
+
+    def modbus(self, spec):
+        from pymodbus.client import ModbusTcpClient
+        client=ModbusTcpClient(self.config["modbus"],port=int(self.config.get("modbus_port",502)),
+                               timeout=2,retries=0)
+        try:
+            result=client.read_input_registers(spec["channel"],count=1,device_id=spec["device"])
+            if result.isError():
+                raise OSError("Modbus read")
+            return result.registers[0]
+        finally:
+            client.close()
+
+    async def bacnet(self, spec):
+        host=self.config["bacnet"]
+        if self.bac is None:
+            from bacpypes3.app import Application
+            from bacpypes3.argparse import SimpleArgumentParser
+            args=SimpleArgumentParser().parse_args(["--name","larix","--instance",str(self.config.get("instance",602)),
+                                                     "--address",self.config["local"]+":47811"])
+            self.bac=Application.from_args(args)
+        return await asyncio.wait_for(self.bac.read_property(
+            host+":"+str(self.config.get("bacnet_port",47808)), "analog-value,"+str(spec["channel"]), "present-value"),3)
+
+    def mqtt(self, topics):
+        if self.bus and topics==self.topics:
+            return
+        if self.bus:
+            self.bus.disconnect()
+            self.bus.loop_stop()
+            self.bus=None
+        if not topics:
+            return
+        import paho.mqtt.client as mqtt
+        bus=mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+        bus.tls_set(ca_certs=self.config.get("ca") or None)
+        if self.config.get("username"):
+            bus.username_pw_set(self.config["username"],self.config.get("password"))
+        def connected(client, userdata, flags, reason, props):
+            if not reason.is_failure:
+                client.subscribe([(t,1) for t in sorted(topics)])
+        def receive(client, userdata, message):
+            if not message.retain and len(message.payload)<=256 and not self.events.full():
+                self.events.put_nowait((message.topic,message.payload,utc()))
+        bus.on_connect, bus.on_message = connected, receive
+        bus.connect_async(self.config["mqtt"],int(self.config.get("mqtt_port",8883)))
+        bus.loop_start()
+        self.bus,self.topics=bus,topics
+
+    def save(self, box, row, raw, ts):
+        pid=row["point_id"]
+        try:
+            value=float(raw)*row["edge"]["multiplier"]
+            if not math.isfinite(value):
+                raise ValueError()
+            self.errors.discard(pid)
+        except (TypeError,ValueError,OverflowError):
+            self.errors.add(pid)
+            value=None
+        box.add([dict(point_id=pid,ts=ts,value=value,quality="good" if value is not None else "comm_error")])
+
+    async def cycle(self, box):
+        plan=self.plan if time.monotonic()<self.deadline else []
+        ids={r["point_id"] for r in plan}
+        self.errors.intersection_update(ids)
+        self.due={k:v for k,v in self.due.items() if k in ids}
+        subs={}
+        for row in plan:
+            pid,spec=row["point_id"],row["edge"]
+            if spec["driver"]=="mqtt":
+                if self.config.get("mqtt") and spec["topic"].startswith(self.config.get("prefix") or "larix/"):
+                    subs.setdefault(spec["topic"],[]).append(row)
+                else:
+                    self.errors.add(pid)
+                continue
+            if time.monotonic()<self.due.get(pid,0):
+                continue
+            self.due[pid]=time.monotonic()+row["seconds"]
+            if not self.config.get(spec["driver"]):
+                self.errors.add(pid)
+                continue
+            try:
+                if spec["driver"]=="modbus":
+                    raw=await asyncio.to_thread(self.modbus,spec)
+                elif spec["driver"]=="bacnet":
+                    raw=await self.bacnet(spec)
+                else:
+                    continue
+            except Exception:
+                raw=None
+            if row in self.plan:
+                self.save(box,row,raw,utc())
+        try:
+            self.mqtt(set(subs))
+        except Exception:
+            self.errors.update(r["point_id"] for rows in subs.values() for r in rows)
+            return
+        for _ in range(100):
+            try:
+                topic,raw,ts=self.events.get_nowait()
+            except Empty:
+                break
+            for row in subs.get(topic,[]):
+                self.save(box,row,raw,ts)
+        if self.bus and not self.bus.is_connected():
+            self.errors.update(r["point_id"] for rows in subs.values() for r in rows)
+
+    async def collect(self):
+        box=Outbox(self.folder/("http-"+self.gid+".db"),self.gid)
+        try:
+            while True:
+                await self.cycle(box)
+                await asyncio.sleep(.25)
+        finally:
+            box.db.close()
+            if self.bac:
+                self.bac.close()
+                self.bac=None
+            self.mqtt(set())

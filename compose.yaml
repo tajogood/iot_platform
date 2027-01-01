@@ -94,6 +94,7 @@ services:
       ADMIN_API_KEY: ${ADMIN_API_KEY:-}
     volumes:
       - ./certs/server:/app/certs:ro
+      - ./releases:/app/releases:ro
       - ./backups:/backups:ro
     ports: ["127.0.0.1:8000:8000"]
     depends_on:

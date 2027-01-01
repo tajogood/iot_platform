@@ -34,7 +34,16 @@ class Conversion(Strict):
         return self
 
 
+class EdgeInput(Strict):
+    driver: Literal["modbus","bacnet","mqtt"]
+    channel: int = Field(default=0, ge=0, le=65535)
+    device: int = Field(default=1, ge=1, le=247)
+    topic: str = Field(default="", max_length=180, pattern=r"^[a-zA-Z0-9_./-]*$")
+    multiplier: float = Field(default=1,gt=0,le=1000000)
+
+
 class Sensor(Strict):
+    edge: EdgeInput | None = None
     conversion: Conversion | None = None
     point_id: str = Field(pattern=r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){3}$", max_length=150)
     name: str = Field(min_length=1, max_length=80)
@@ -66,6 +75,10 @@ class Sensor(Strict):
 
     @model_validator(mode="after")
     def validate_spec(self):
+        if self.edge:
+            if (self.source!="push" or self.gateway_id in ("gw-01","_direct","_mqtt")
+                    or (self.edge.driver=="mqtt")!=bool(self.edge.topic)):
+                raise ValueError("현장 게이트웨이와 수집 방식을 확인하세요")
         if self.conversion and (self.gateway_id not in ("_direct","_mqtt") or self.unit=="bool"):
             raise ValueError("숫자 JSON 센서만 변환할 수 있습니다")
         if self.low is not None and self.high is not None and self.low>=self.high:

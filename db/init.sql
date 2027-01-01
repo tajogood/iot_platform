@@ -372,4 +372,5 @@ CREATE TABLE IF NOT EXISTS agent_jobs (
     expires timestamptz NOT NULL DEFAULT clock_timestamp()+interval '150 seconds',
     status text NOT NULL DEFAULT 'pending', finished timestamptz
 );
+ALTER TABLE agent_jobs ADD COLUMN IF NOT EXISTS target text;
 CREATE INDEX IF NOT EXISTS agent_history ON agent_jobs(site_id,gateway_id,created DESC);
