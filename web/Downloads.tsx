@@ -1,49 +1,69 @@
 import * as React from 'react'
 import {packages,version} from './agentPackages'
+import {linux} from './debPackages'
 
-const targets={Windows:'Windows',Linux:'Linux',Darwin:'macOS'}
+const targets={'ubuntu24.04':'Ubuntu 24.04 LTS','ubuntu22.04':'Ubuntu 22.04 LTS',
+  debian13:'Debian 13',debian12:'Debian 12',Windows:'Windows · 테스트용'}
 type OS=keyof typeof targets
+const decode=(value:string)=>Uint8Array.from(atob(value),c=>c.charCodeAt(0))
+
 export function Downloads({trial=false}:{trial?:boolean}){
-  const [os,choose]=React.useState<OS>('Windows')
+  const [os,choose]=React.useState<OS>('ubuntu24.04')
+  const [error,fail]=React.useState('')
   const win=os==='Windows'
-  const file='larix-edge-'+version+'-'+targets[os]+'.zip'
-  function download(){
-    const bytes=Uint8Array.from(atob(packages[os].data),c=>c.charCodeAt(0))
-    const a=document.createElement('a')
-    a.href=URL.createObjectURL(new Blob([bytes],{type:'application/zip'}))
-    a.download=file
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+  const file='larix-edge-'+version+'-'+os+(win?'.zip':'.deb')
+  const sha=win?packages.Windows.sha:linux.targets[os].sha
+  async function download(){
+    fail('')
+    try{
+      const blob=win?new Blob([decode(packages.Windows.data)],{type:'application/zip'}):
+        new Blob([decode(linux.targets[os].prefix),decode(linux.body)],{type:'application/vnd.debian.binary-package'})
+      if(!win&&linux.version!==version)throw Error()
+      if(window.crypto?.subtle){
+        const hash=await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())
+        if(Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')!==sha)throw Error()
+      }
+      const a=document.createElement('a')
+      a.href=URL.createObjectURL(blob)
+      a.download=file
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+    }catch{fail('패키지를 확인할 수 없습니다. 화면을 새로고침하고 다시 시도하세요.')}
   }
   return <details className="autoRules">
     <summary>게이트웨이 프로그램 다운로드 · v{version}</summary>
     <div className="outputs">
-      <b>통합 에이전트 · 현장 PC용</b>
-      <p>Modbus TCP와 BACnet/IP를 읽고 MQTT를 구독해 HTTPS로 전송합니다. 연결이 끊기면 재시도합니다.</p>
-      {trial&&<p><strong>체험판에서는 설치 파일만 받을 수 있습니다.</strong> 장비 연결에는 운영 서버와 해당 서버에서 발급한 키가 필요합니다.</p>}
+      <b>통합 에이전트 · 설치 및 연결 진단</b>
+      <p>현장 PC의 운영체제를 선택하세요. 최초 설치에는 인터넷 연결이 필요합니다.</p>
+      {trial&&<p><strong>체험판에서는 설치 파일만 받을 수 있습니다.</strong> 연결 진단에는 운영 서버에서 발급한 장비 키가 필요합니다.</p>}
       <div className="choices">
-        <label>설치할 OS　<select value={os} onChange={e=>choose(e.target.value as OS)}>
+        <label>설치할 OS　<select value={os} onChange={e=>{choose(e.target.value as OS);fail('')}}>
           {(Object.keys(targets) as OS[]).map(k=><option value={k} key={k}>{targets[k]}</option>)}
         </select></label>
-        <button type="button" onClick={download}>{targets[os]} ZIP 다운로드 ↓</button>
+        <button type="button" onClick={download}>{win?'Windows ZIP':'Linux DEB'} 다운로드 ↓</button>
       </div>
-      <div className="meta">{file} · Python 3.10 이상{win?' (py 실행기 포함)':''} · x64 / ARM64 공용 소스</div>
+      {error&&<p role="alert">{error}</p>}
+      <div className="meta">{file} · {win?'Python 3.10 이상과 py 실행기 필요':'아키텍처 공용 · 설치 전 배포판과 버전 자동 확인'}</div>
       <ol>
         <li>운영 서버에서 HTTP PUSH 게이트웨이를 등록하고 장비 키를 보관하세요.</li>
-        <li>압축을 풀고 {win?'install.cmd를 실행하세요.':'해당 폴더의 터미널에서 sh install.sh를 실행하세요.'}</li>
-        <li>기존 전송기를 종료하고 설치된 폴더에서 아래 명령을 차례로 실행하세요.
-          <code style={{whiteSpace:'pre-wrap'}}>{(win?'cd /d "%USERPROFILE%\\.larix-iot\\'+version+'"':'cd ~/.larix-iot/'+version)+'\n'+['-m pip install -r requirements.txt','service.py setup','service.py enable'].map(cmd=>(win?'py -3 ':'python3 ')+cmd).join('\n')}</code></li>
-        <li>설정 시 운영 서버 주소, 장비 ID와 키, 현장 장비 주소를 입력하세요. 미사용 항목은 Enter로 건너뜁니다.</li>
-        <li>센서 관리에서 현장 에이전트 통신 방식을 선택하면 다음 상태 보고부터 시험 수집합니다.</li>
+        {win?<li>압축을 풀고 setup.cmd를 실행하세요.</li>:<li>DEB 파일을 열어 설치한 뒤 앱 메뉴에서 <b>라릭 게이트웨이 설치</b>를 실행하세요.
+          <details><summary>터미널 또는 SSH로 설치</summary>
+            <p>다운로드한 폴더에서 실행하세요. 두 번째 명령은 일반 사용자 권한으로 실행합니다.</p>
+            <code style={{whiteSpace:'pre-wrap'}}>{'sudo apt install ./'+file+'\nlarix-setup'}</code>
+            <p>화면이 없는 서버는 출력된 설치 주소의 포트 번호로 내 PC에서 SSH 로컬 포워딩을 연결한 뒤 해당 주소를 여세요. 주소는 15분 동안 유효하며 공유하지 마세요.</p>
+            <code>ssh -L 포트:127.0.0.1:포트 사용자@서버</code>
+          </details></li>}
+        <li>설치 마법사에 서버 주소, ID, 키를 입력하고 사용할 통신 방식만 설정하세요.</li>
+        <li>연결 진단을 통과하면 설정을 저장하세요. 자동 실행은 선택 사항입니다.</li>
+        <li>센서 관리에서 현장 에이전트를 선택하고 센서를 등록하세요.</li>
       </ol>
-      <p>{os==='Linux'?'systemd 사용자 서비스로 시작합니다. 로그인 전 부팅 실행은 linger 설정이 필요합니다.':'사용자 로그인 시 실행합니다.'} 수동 실행은 service.py run, 자동 실행 해제는 service.py disable을 사용하세요.</p>
+      <p>{win?'자동 실행 시 로그인 후 시작합니다.':'Linux 사용자 서비스로 실행합니다. 로그인 전 부팅 실행에는 linger 설정이 필요합니다.'} 기존 설정은 덮어쓰지 않습니다.</p>
       <details><summary>파일 검증과 업데이트</summary>
-        SHA-256<code>{packages[os].sha}</code>
-        <p>새 버전은 별도 폴더에 설치됩니다. 이전 버전으로 돌아가려면 현재 프로그램을 종료하고 이전 폴더에서 시작하세요. 통합 모드 저장소는 사용자 홈의 .larix-iot/state입니다. 기존 사용자 지정 대기열은 전송 완료 후 전환하세요.</p>
+        SHA-256<code>{sha}</code>
+        <p>기존 장비는 원격 관리에서 서명된 버전으로 업데이트하세요. 원격 업데이트에는 현장 공개키와 서버의 서명 패키지가 필요합니다.</p>
       </details>
-      <p className="meta">원격 업데이트에는 현장 공개키와 운영 서버의 서명 패키지가 필요합니다. start 스크립트는 기존 HTTP 전송 전용입니다.</p>
     </div>
   </details>
 }

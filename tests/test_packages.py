@@ -30,7 +30,7 @@ class Packages(unittest.TestCase):
         return ZipFile(io.BytesIO(payload))
 
     def test_downloads(self):
-        for system in ("Windows","Linux","Darwin"):
+        for system in ("Windows","Linux"):
             with self.archive(system) as z, ZipFile(io.BytesIO(base64.b64decode(build(system)["data"]))) as source:
                 self.assertEqual(z.namelist(),source.namelist())
                 for name in z.namelist():

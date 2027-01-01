@@ -10,7 +10,18 @@ import time
 from uuid import UUID, uuid4
 
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
+
+
+def os_release():
+    kernel = platform.release()
+    if platform.system() == "Linux":
+        try:
+            info = platform.freedesktop_os_release()
+            return f"{info['ID']} {info.get('VERSION_ID', '')} · {kernel}"[:96]
+        except (OSError, KeyError):
+            pass
+    return kernel[:96]
 
 
 def resources():
@@ -59,7 +70,7 @@ class Agent:
         if current:
             self.cpu = current
         disk = shutil.disk_usage(self.file.parent)
-        return dict(**(self.edge.health() if self.edge else {}),version=VERSION, system=platform.system()[:32], release=platform.release()[:96],
+        return dict(**(self.edge.health() if self.edge else {}),version=VERSION, system=platform.system()[:32], release=os_release(),
                     arch=platform.machine()[:32], boot=self.boot, applied=self.applied, period=self.period,
                     can_restart=self.restart_allowed, cpu=cpu, memory=memory,
                     free=disk.free, total=disk.total, uptime=int(time.monotonic()-self.started),

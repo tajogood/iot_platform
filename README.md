@@ -398,19 +398,7 @@ JSON 예시 `{"env":{"temp":245,"rh":57,"ref":220}}`에서 아래 항목을 함�
 - 마지막 보고가 125초를 넘으면 요청을 차단합니다. 요청 전달 기한은 150초이며 다음 MQTT STATUS 또는 HTTP heartbeat에서 전달합니다. 시간 초과 시 실제 적용 여부를 새 보고에서 확인하세요. 재시작 완료는 새 프로세스의 보고까지 기다립니다.
 - 통합 테스트는 빈 임시 PostgreSQL DB에 REMOTE_TEST_DATABASE_URL을 지정하고 저장소 루트에서 PYTHONPATH=. python tests/remote_access.py 로 실행합니다. MQTT 발행과 프로세스 재시작은 테스트 대역을 사용합니다.
 
-### 현장 PC에 HTTP 전송기 설치 및 업데이트
-
-**게이트웨이 관리 → 게이트웨이 프로그램 다운로드**에서 Windows, Linux 또는 macOS를 선택하고 ZIP을 받습니다. Python 3.10 이상과 표준 sqlite3 모듈이 필요합니다. Windows에서는 py 실행기를 사용합니다. OS별 실행 스크립트와 공통 Python 소스를 제공합니다. MQTT 수집기와 Modbus·BACnet 드라이버는 기존 Docker 설치를 사용합니다.
-
-1. 운영 서버를 먼저 업데이트한 뒤 HTTP PUSH 게이트웨이를 등록합니다. 체험판은 실제 장비 연결을 지원하지 않습니다.
-2. SHA-256을 화면 값과 대조하고 압축을 풉니다. Windows에서 install.cmd, Linux와 macOS에서 sh install.sh 를 실행합니다. 프로그램은 사용자 홈 아래 .larix-iot/버전 폴더에 설치됩니다.
-3. 설치된 폴더에서 start.cmd 또는 sh start.sh 를 실행하고 운영 서버의 HTTPS 주소, 게이트웨이 ID, 장비 키를 입력합니다. 키는 저장하지 않습니다. 창을 열어 두고 원격 관리에서 버전과 OS, 커널 릴리스, CPU 아키텍처를 확인합니다. 대화형 실행에서 재시작 시 다시 입력해야 하므로 무인 운영은 기존 IOT_URL과 GW_KEY 환경 변수를 사용하는 launcher.py gw-02 run 방식으로 실행하세요.
-4. 센서 수집 프로그램은 같은 사용자로 실행하고 설치 폴더에서 python launcher.py gw-02 add < readings.json 으로 측정값 배열을 넣습니다. 전송기 자체는 센서를 폴링하지 않습니다. python launcher.py gw-02 status 로 대기열을 확인합니다.
-5. 버전 변경 시 이전 프로세스를 종료한 후 새 버전을 시작합니다. 복귀 시 새 프로세스를 종료하고 이전 버전을 실행합니다. 기본 대기열은 사용자 홈의 .larix-iot/state에 유지됩니다. 기존 소스 설치에서 이전할 때는 양쪽 프로세스에 GATEWAY_STATE로 기존 대기열의 절대 경로를 지정하세요. 동시에 전송기 두 개를 실행하지 마세요.
-
-배포 담당자는 패키지 내용이 변경될 때 gateway/remote.py의 VERSION을 올리고 저장소 루트에서 python packaging_http/build.py 로 web/agentPackages.ts를 재생성하세요. python -m unittest discover -s tests -p test_packages.py 로 포함 파일과 체크섬을 검증합니다. Linux에서는 임시 홈 설치와 로컬 HTTP 전송도 검사합니다. 현재 업데이트는 수동 방식이며 펌웨어 쓰기나 원격 자동 설치를 수행하지 않습니다.
-
-### 통합 현장 에이전트 1.1
+### Linux 현장 에이전트 1.2
 
 기존 HTTP 수동 전송 모드와 별도로 자동 수집을 지원합니다. 먼저 운영 서버와 웹을 업데이트하고 기존 DB에 다음 열을 추가하세요.
 
@@ -418,20 +406,36 @@ JSON 예시 `{"env":{"temp":245,"rh":57,"ref":220}}`에서 아래 항목을 함�
 ALTER TABLE agent_jobs ADD COLUMN IF NOT EXISTS target text;
 ```
 
-**현장 설치**
+**신규 현장 설치**
 
-1. 게이트웨이 관리에서 HTTP PUSH 장비를 등록하고 통합 패키지를 다운로드합니다. 기본 MQTT 장비 gw-01은 기존 Docker 경로를 유지합니다. Windows는 install.cmd, Linux와 macOS는 sh install.sh로 설치합니다. 동작 중인 수동 전송기는 대기열을 비운 후 종료하세요.
-2. 홈 디렉터리의 .larix-iot/1.1.0에서 아래 명령을 실행합니다. Windows에서는 python3 대신 py -3을 사용합니다. 시스템 Python에 설치가 제한된 경우 홈 아래의 별도 가상환경에서 같은 Python으로 설치와 서비스 등록을 수행하세요. OTA 후에도 해당 환경은 유지합니다.
-3. setup에 운영 서버의 HTTPS 주소와 장비 ID, 장비 키, 사용할 프로토콜별 현장 주소를 입력하세요. 장비 키 및 MQTT 비밀번호는 사용자 홈의 .larix-iot/site.json에 평문으로 저장됩니다. 전용 운영 계정으로 실행하고 이 파일과 폴더를 다른 사용자가 읽지 못하게 관리하세요. 백업이나 저장소에 포함하지 마세요. 자동 수집 대기열은 .larix-iot/state에 저장됩니다.
-4. run으로 연결 확인 후 Ctrl+C로 종료하고 enable로 자동 실행을 등록합니다. Linux systemd 사용자 서비스는 즉시 시작됩니다. 로그인 전 부팅 시점에도 시작하려면 운영자가 해당 계정에 linger를 설정해야 합니다. Windows 예약 작업과 macOS LaunchAgent는 로그인 기반입니다. disable은 자동 실행 등록을 해제하며 Windows에서 이미 실행 중인 작업은 작업 스케줄러에서 따로 종료하세요.
+게이트웨이 관리 → 게이트웨이 프로그램 다운로드에서 Ubuntu 22.04 또는 24.04, Debian 12 또는 13을 선택합니다. 배포판과 VERSION_ID가 일치하는 DEB만 설치됩니다. Linux 패키지는 공통 Python 소스이며 첫 실행 시 인터넷을 통해 현장 계정의 가상환경에 의존성을 설치합니다. Windows는 테스트용 ZIP으로 제공하며 py 실행기와 Python 3.10 이상이 필요합니다. macOS 신규 패키지와 OTA 배포는 중단했습니다.
+
+1. 운영 서버에서 HTTP PUSH 장비를 등록하고 장비 키를 보관합니다. 기본 MQTT 장비 gw-01은 기존 Docker 설치를 사용합니다. 체험판에서는 다운로드만 가능합니다.
+2. SHA-256을 확인하고 DEB를 설치한 후 일반 사용자로 앱 메뉴의 라릭 게이트웨이 설치를 선택합니다. Windows에서는 ZIP 압축 해제 후 setup.cmd를 실행합니다. 아래는 Ubuntu 24.04 터미널 예시입니다.
 
 ```sh
-python3 -m pip install -r requirements.txt
-python3 service.py setup
-python3 service.py run
-# 수동 실행 종료 후
-python3 service.py enable
+sudo apt install ./larix-edge-1.2.0-ubuntu24.04.deb
+larix-setup
 ```
+
+3. 브라우저가 없는 서버에서 실행하면 127.0.0.1 설치 주소가 표시됩니다. 예를 들어 포트가 43123이면 작업 PC에서 ssh -L 43123:127.0.0.1:43123 user@server 를 실행한 후 출력된 전체 주소를 작업 PC 브라우저에서 엽니다. 설치 주소의 세션값을 공유하지 마세요. 유효 시간은 15분이며 페이지를 새로고침한 경우 원래 주소로 다시 여세요.
+4. 서버 HTTPS 주소와 ID, 키를 입력하고 사용할 장비만 설정합니다. 연결 진단은 플랫폼 heartbeat 인증, Modbus 입력 레지스터 읽기, BACnet Analog Value 읽기, MQTT TLS 및 브로커 인증을 검사합니다. MQTT 토픽 수신 여부는 센서 등록 후 확인합니다. 설정을 변경하면 다시 진단하세요.
+5. 자동 실행을 선택하고 저장하면 Linux 사용자 서비스가 즉시 시작됩니다. 로그인 전 부팅 실행에는 해당 계정의 linger 설정이 필요합니다. Windows는 로그인 시 시작합니다. 장비 키 및 MQTT 비밀번호는 사용자 홈의 .larix-iot/site.json에 평문 저장됩니다. 전용 운영 계정을 사용하고 해당 폴더의 접근을 제한하세요. 설치 마법사는 기존 설정을 덮어쓰지 않습니다. 대기열은 .larix-iot/state에 유지됩니다.
+
+수동 실행이나 서비스 재등록은 아래 명령 중 하나를 사용합니다. DEB 제거와 사용자 서비스 해제는 별개입니다. 제거 전에 서비스를 해제하고 전송 대기 데이터를 확인하세요.
+
+```sh
+cd ~/.larix-iot/1.2.0
+../runtime-1.2.0/bin/python service.py run
+# 또는 자동 실행 등록
+../runtime-1.2.0/bin/python service.py enable
+# 자동 실행 해제
+../runtime-1.2.0/bin/python service.py disable
+```
+
+**릴리스 빌드**
+
+Linux에서 python packaging_http/build.py와 python packaging_http/deb.py를 순서대로 실행하고 web/agentPackages.ts와 web/debPackages.ts를 함께 커밋합니다. dpkg-deb가 필요합니다. Linux ZIP은 OTA 내부 전송용으로 유지합니다. 검증은 python -m unittest discover -s tests -p test_wizard.py 로 실행합니다.
 
 **센서 연동**
 

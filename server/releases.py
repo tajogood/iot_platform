@@ -5,7 +5,7 @@ from gateway.remote import VERSION
 
 
 def available(health):
-    if not (health.ota and health.integrated and health.version and health.system in ("Windows","Linux","Darwin")):
+    if not (health.ota and health.integrated and health.version and health.system in ("Windows","Linux")):
         return None
     if tuple(map(int,health.version.split(".")))>=tuple(map(int,VERSION.split("."))):
         return None

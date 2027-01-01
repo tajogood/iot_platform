@@ -9,7 +9,7 @@ if __name__=="__main__":
     key=load_pem_private_key(Path(sys.argv[1]).read_bytes(),password=None)
     dest=Path(sys.argv[2])
     dest.mkdir(parents=True,exist_ok=True)
-    for system in ("Windows","Linux","Darwin"):
+    for system in ("Windows","Linux"):
         data=base64.b64decode(build(system)["data"])
         path=dest/f"{system}-{VERSION}.zip"
         path.write_bytes(data)

@@ -1,0 +1,49 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LARIX · 게이트웨이 설치</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f6f7;color:#163342;font:15px/1.55 system-ui,sans-serif}main{max-width:810px;margin:auto;padding:32px 16px}header{display:flex;align-items:center;justify-content:space-between;color:#10655f}header b{letter-spacing:3px}h1{font-size:28px;margin:22px 0 4px}p,small{color:#506977;margin:4px 0 14px}section,details{margin:13px 0;padding:20px;background:white;border-radius:14px;border:1px solid #dbe5e6}summary{cursor:pointer;font-weight:650}h2{margin:0;font-size:17px}label{display:block;font-size:14px}input:not([type=checkbox]){width:100%;padding:10px;border:1px solid #b7cbce;border-radius:7px;font:inherit;margin-top:5px}article{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px;margin:12px 0}button{font:inherit;font-weight:600;color:white;background:#006d61;border:none;padding:12px 17px;border-radius:8px;cursor:pointer;margin:4px}button:disabled{background:#dce5e7;color:#526876;cursor:default}output{display:block;margin:12px 0}output div{border-radius:8px;background:#e0f2ec;padding:10px;margin:5px 0}.bad{background:#ffebe2;color:#8e3022}input:focus{outline:2px solid #128476}
+</style>
+<main><header><b>LARIX IoT</b><span>현장 PC · 로컬 설정</span></header>
+<h1>게이트웨이 설치</h1><p>운영 서버에 등록한 장비 정보를 입력하세요. 사용하지 않는 통신 방식은 비워 두세요.</p>
+<form autocomplete="off">
+<section><h2>01　플랫폼 연결</h2><article><label>운영 서버 주소<input name="base" type="url" required placeholder="https://iot.example.com"></label><label>게이트웨이 ID<input name="gid" required placeholder="gw-02"></label><label>장비 키<input name="key" type="password" required></label></article></section>
+<h2>02　현장 장비 진단</h2>
+<details open><summary>Modbus TCP　·　입력 레지스터 읽기</summary><article>
+<label>장비 IPv4<input name="modbus" placeholder="192.168.1.10"></label><label>TCP 포트<input type="number" name="modbus_port" value="502"></label>
+<label>장치 번호<input type="number" name="device" min="1" max="247" value="1"></label><label>FC04 레지스터 (0부터)<input type="number" name="register" value="0"></label></article></details>
+<details><summary>BACnet/IP　·　Analog Value 읽기</summary><article>
+<label>장비 IPv4<input name="bacnet"></label><label>장비 UDP 포트<input name="bacnet_port" type="number" value="47808"></label><label>이 PC의 IPv4<input name="local"></label><label>객체 번호<input type="number" name="object" value="1"></label></article></details>
+<details><summary>MQTT　·　TLS 브로커 인증</summary><article>
+<label>브로커 호스트<input name="mqtt"></label><label>TLS 포트<input type="number" name="mqtt_port" value="8883"></label><label>허용 토픽 접두어<input name="prefix" value="larix/"></label><label>사용자<input name="username"></label><label>비밀번호<input type="password" name="password"></label></article></details>
+<section><h2>03　실행 설정</h2><article><label>OTA 공개키 (선택 · Ed25519 Base64)<input name="public_key" placeholder="비워 두면 원격 업데이트 꺼짐"></label></article>
+<label><input type="checkbox" name="enable"> 자동 실행 등록 (Linux 사용자 서비스 / Windows 로그인)</label>
+<p>키와 비밀번호는 이 PC의 사용자 홈 .larix-iot/site.json에 평문으로 저장됩니다. 진단용 레지스터와 객체 번호는 저장하지 않습니다. 센서는 운영 플랫폼에서 등록하세요.</p>
+<output aria-live="polite"></output><button type="submit">연결 진단</button><button type="button" disabled>설정 저장</button></section></form></main>
+<script>
+const token=location.hash.slice(1),form=document.querySelector('form'),out=document.querySelector('output'),[test,save]=document.querySelectorAll('button')
+history.replaceState(null,'','/')
+form.oninput=()=>{save.disabled=true;out.textContent=''}
+async function send(path){
+ const data=JSON.stringify(Object.fromEntries(new FormData(form)))
+ test.disabled=save.disabled=true
+ out.textContent=path==='check'?'진단 중…':'저장 중…'
+ try{
+  const res=await fetch('/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Session':token},body:data})
+  if(!res.ok)throw Error()
+  const result=await res.json()
+  out.textContent=result.error||result.message||''
+  if(result.rows){
+   for(const [ok,label,note] of result.rows){
+    const line=document.createElement('div')
+    line.textContent=(ok?'✓ 정상　':'확인 필요　')+label+' · '+note
+    if(!ok)line.className='bad'
+    out.append(line)
+   }
+   save.disabled=!(result.rows.every(row=>row[0])&&data===JSON.stringify(Object.fromEntries(new FormData(form))))
+  }
+  if(result.message){form.reset();out.textContent=result.message+' 이 창을 닫으세요.';return}
+ }catch{out.textContent='설치 세션이 만료되었거나 연결이 끊겼습니다. 설치 마법사를 다시 여세요.'}
+ test.disabled=false
+}
+form.onsubmit=e=>{e.preventDefault();send('check')}
+save.onclick=()=>send('apply')
+</script></html>
