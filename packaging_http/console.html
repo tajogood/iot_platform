@@ -1,7 +1,7 @@
 <!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>LARIX · 현장 콘솔</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#f2f6f6;color:#163640;font:15px/1.55 system-ui,sans-serif}header{background:#10363e;color:white}header div,main{max-width:1130px;margin:auto;padding:20px 24px}header div,.bar,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header b{letter-spacing:3px;color:#73e3bd}header span,.bar small{margin-left:auto}h1{font-size:26px;letter-spacing:-1px;margin:6px 0}h2{font-size:17px}small,p,label{font-size:14px;color:#476573}article,section{background:white;border:1px solid #d8e4e4;border-radius:14px;padding:18px}article strong{font-size:22px;display:block;margin-top:7px}article small{display:block;margin-top:5px;font-size:13px}aside,fieldset{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr));gap:12px;margin:15px 0}fieldset{border:0;padding:0}legend{font-weight:700;padding:10px 0}button,input,select{font:inherit;border:1px solid #cddbdc;border-radius:8px;padding:8px 12px;background:white;color:#153c48}button{cursor:pointer;font-weight:650}button:disabled{opacity:.65;cursor:default}nav{margin:22px 0 10px;gap:6px}nav button{border:none;background:transparent}button[aria-pressed=true],button.primary{background:#046e62;color:white}input{min-width:0;max-width:100%}fieldset input{display:block;margin-top:5px;width:100%}table{border-collapse:collapse;width:100%;text-align:left;white-space:nowrap}th,td{padding:11px 12px;border-bottom:1px solid #e5eded}th{color:#55727d;background:#f5f8f8;font-size:13px}.scroll{overflow:auto;max-height:510px}th{position:sticky;top:0}.ok{color:#07745f}.warn{color:#a25109}.bad{color:#ac3330}output:not(:empty),#notice:not(:empty){display:block;background:#fff0d5;padding:12px;margin:12px 0;border-radius:8px}section[hidden]{display:none}#message{background:#ceefe6}footer{margin:18px 0;color:#637c84;font-size:13px}@media(max-width:580px){aside{grid-template-columns:1fr 1fr;gap:6px}article,section,main{padding:12px}nav button{padding:8px}article strong{font-size:18px}header span{margin-left:0}}
+*{box-sizing:border-box}body{margin:0;background:#f2f6f6;color:#163640;font:15px/1.55 system-ui,sans-serif}header{background:#10363e;color:white}header div,main{max-width:1130px;margin:auto;padding:20px 24px}header div,.bar,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header b{letter-spacing:3px;color:#73e3bd}header span,.bar small{margin-left:auto}h1{font-size:26px;letter-spacing:-1px;margin:6px 0}h2{font-size:17px}small,p,label{font-size:14px;color:#476573}article,section{background:white;border:1px solid #d8e4e4;border-radius:14px;padding:18px}article strong{font-size:22px;display:block;margin-top:7px}article small{display:block;margin-top:5px;font-size:13px}aside,fieldset{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr));gap:12px;margin:15px 0}fieldset{border:0;padding:0}legend{font-weight:700;padding:10px 0}button,input,select{font:inherit;border:1px solid #cddbdc;border-radius:8px;padding:8px 12px;background:white;color:#153c48}button{cursor:pointer;font-weight:650}button:disabled{opacity:.65;cursor:default}nav{margin:22px 0 10px;gap:6px}nav button{border:none;background:transparent}button[aria-pressed=true],button.primary{background:#046e62;color:white}input{min-width:0;max-width:100%}fieldset input{display:block;margin-top:5px;width:100%}table{border-collapse:collapse;width:100%;text-align:left;white-space:nowrap}th,td{padding:11px 12px;border-bottom:1px solid #e5eded}th{color:#55727d;background:#f5f8f8;font-size:13px}.scroll{overflow:auto;max-height:510px}th{position:sticky;top:0}.ok{color:#07745f}.warn{color:#a25109}.bad{color:#ac3330}output:not(:empty),#notice:not(:empty){display:block;background:#fff0d5;padding:12px;margin:12px 0;border-radius:8px}section[hidden],label[hidden]{display:none}#message{background:#ceefe6}footer{margin:18px 0;color:#637c84;font-size:13px}@media(max-width:580px){aside{grid-template-columns:1fr 1fr;gap:6px}article,section,main{padding:12px}nav button{padding:8px}article strong{font-size:18px}header span{margin-left:0}}
 </style>
 <header><div><b>LARIX</b> 현장 관리 콘솔<span id="identity">로컬 연결 중</span></div></header>
 <main><div class="bar"><h1>게이트웨이 상태</h1><small id="stamp"></small><button id="refresh">새로고침</button></div>
@@ -16,6 +16,7 @@
 <form id="config"><div id="fields"></div>
 <h2>추가 장비 <small id="count"></small></h2>
 <p>게이트웨이당 최대 64대 · IP는 현장 PC에만 저장됩니다. 장비 ID는 영문 소문자로 시작하는 1~32자의 영문 소문자, 숫자, 밑줄, 하이픈으로 입력하세요. BACnet 장비는 위의 로컬 IPv4를 함께 사용합니다.</p>
+<p>RS-485는 포트당 한 번만 추가하세요. Linux 예시 /dev/ttyUSB0 · Windows 예시 COM3. 같은 회선의 센서는 중앙에서 장치 번호로 구분합니다. 데이터 비트는 8로 고정됩니다.</p>
 <div id="links"></div>
 <button type="button" id="addLink" disabled>+ 장비 추가</button>
 <p>변경 적용 후 다음 상태 보고가 도착하면 중앙 센서 등록 화면에서 장비 ID를 선택할 수 있습니다. 사용 중인 장비는 센서를 먼저 중지하세요.</p><button class="primary" disabled>변경 적용</button> <button type="button" id="reset">다시 불러오기</button> <small id="applied"></small></form></section>
@@ -56,20 +57,32 @@ function addLink(id='',v={}){
  const group=node('fieldset','')
  const used=id&&data.sensors.some(s=>s.link===id)
  const obj={}
- for(const [key,label] of Object.entries({id:'장비 ID',driver:'통신 방식',host:'장비 IPv4',port:'포트'})){
+ const options={baud:[1200,2400,4800,9600,19200,38400,57600,115200],parity:['N','E','O'],stop:[1,2]}
+ const defaults={baud:9600,parity:'N',stop:1}
+ for(const [key,label] of Object.entries({id:'장비 ID',driver:'통신 방식',host:'장비 IPv4',port:'포트',path:'직렬 포트',baud:'속도 (bps)',parity:'패리티 (N 없음 · E 짝수 · O 홀수)',stop:'정지 비트'})){
   const lab=node('label',label)
-  const f=node(key==='driver'?'select':'input','')
-  if(key==='driver'){f.add(new Option('Modbus TCP','modbus'));f.add(new Option('BACnet/IP','bacnet'));f.disabled=!!used}
+  const f=node(key==='driver'||options[key]?'select':'input','')
+  if(key==='driver'){f.add(new Option('Modbus TCP','modbus'));f.add(new Option('BACnet/IP','bacnet'));f.add(new Option('Modbus RTU · RS-485','rtu'));f.disabled=!!used}
+  if(options[key])for(const x of options[key])f.add(new Option(x,x))
+  if(key==='path')f.placeholder='/dev/ttyUSB0 또는 COM3'
   if(key==='port')Object.assign(f,{type:'number',min:1,max:65535})
   if(key==='id')Object.assign(f,{pattern:'[a-z][a-z0-9_\\-]{0,31}',placeholder:'meter-01',readOnly:!!used})
-  f.value=key==='id'?id:(v[key]??(key==='driver'?'modbus':key==='port'?'502':''))
+  f.value=key==='id'?id:(v[key]??defaults[key]??(key==='driver'?'modbus':key==='port'?'502':''))
   f.required=true
   obj[key]=f;lab.append(f);group.append(lab)
  }
- obj.driver.onchange=()=>obj.port.value=obj.driver.value==='modbus'?502:47808
+ function toggle(){
+  const rtu=obj.driver.value==='rtu'
+  for(const k of ['host','port','path','baud','parity','stop']){
+   const f=obj[k]
+   f.disabled=f.parentElement.hidden=(['host','port'].includes(k)===rtu)
+  }
+ }
+ obj.driver.onchange=()=>{obj.port.value=obj.driver.value==='modbus'?502:47808;toggle()}
+ toggle()
  const del=node('button',used?'센서 연결 중':'목록에서 제거')
  del.type='button';del.disabled=!!used;del.onclick=()=>{group.remove();dirty=true;recount()}
- group.values=()=>Object.fromEntries(Object.entries(obj).map(([k,f])=>[k,f.value]))
+ group.values=()=>Object.fromEntries(Object.entries(obj).filter(([k,f])=>!f.parentElement.hidden).map(([k,f])=>[k,f.value]))
  group.append(del);$('links').append(group);recount()
 }
 $('addLink').onclick=()=>{addLink();dirty=true}
@@ -92,7 +105,7 @@ function render(){
  $('notice').textContent=expired?'유효한 수집 설정이 없습니다. 중앙 서버 연결과 인증 상태를 확인하세요.':!online?'마지막 동기화 설정 만료 예정 '+when(sync+86400):''
  const rows=sensors.map(s=>{
   const last=s.last,st=!live?'수집기 확인':expired?'설정 만료':s.error||last?.quality==='comm_error'?'통신 오류':!last?'미수신':now-Date.parse(last.ts)/1000>2*s.seconds?'지연':'정상'
-  return [s.id,s.driver.toUpperCase()+' · '+(s.link||'기본'),node('b',st,st==='정상'?'ok':'warn'),last?.value,s.seconds+'초',when(last?.ts)]
+  return [s.id,s.driver.toUpperCase()+' · '+(s.link||'기본')+(s.driver==='rtu'?' · #'+s.device+' FC0'+s.function+' / '+s.channel:''),node('b',st,st==='정상'?'ok':'warn'),last?.value,s.seconds+'초',when(last?.ts)]
  })
  $('cards').replaceChildren()
  for(const [label,value,note,good] of [

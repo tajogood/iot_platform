@@ -353,7 +353,7 @@ function Manage({ tab }: { tab: number }) {
       source:(source==='direct'||source==='mqtt'||edge)?'push':source,
       ...(source==='mqtt'?{gateway_id:'_mqtt',topic:val('topic'),value_path:val('value_path')}:{}),
       ...(source==='direct'?{gateway_id:'_direct',value_path:val('value_path')}:{}),
-      ...(edge?{edge:{driver:source.slice(5),link:val('edgeLink'),channel:num('channel'),device:num('device')||1,topic:val('edgeTopic'),multiplier:num('multiplier')}}:{}),
+      ...(edge?{edge:{driver:source.slice(5),link:val('edgeLink'),channel:num('channel'),device:val('device')?num('device'):1,...(source==='edge-rtu'?{function:num('function')}:{}),topic:val('edgeTopic'),multiplier:num('multiplier')}}:{}),
       ...(source==='push'||edge?{gateway_id:val('gateway')} : {}),
       address: num('address'),
       unit: val('unit'),
@@ -760,8 +760,8 @@ function Manage({ tab }: { tab: number }) {
                 <label>
                   통신 방식
                   <select value={source} onChange={(e) => {F(e.target.value);U(e.target.value.startsWith('edge-')||['direct','push','mqtt'].includes(e.target.value)?'register':'probe');M('')}}>
-                    {['modbus', 'bacnet', 'contact','push','edge-modbus','edge-bacnet','edge-mqtt','direct','mqtt'].map((x) => (
-                      <option key={x} value={x}>{x==='edge-modbus'?'현장 에이전트 · Modbus TCP':x==='edge-bacnet'?'현장 에이전트 · BACnet/IP':x==='edge-mqtt'?'현장 에이전트 · MQTT 구독':x==='mqtt'?'외부 MQTT 구독':x==='direct'?'센서 직접 PUSH':x==='push'?'게이트웨이 HTTP PUSH':x}</option>
+                    {['modbus', 'bacnet', 'contact','push','edge-modbus','edge-rtu','edge-bacnet','edge-mqtt','direct','mqtt'].map((x) => (
+                      <option key={x} value={x}>{x==='edge-modbus'?'현장 에이전트 · Modbus TCP':x==='edge-rtu'?'현장 에이전트 · Modbus RTU (RS-485)':x==='edge-bacnet'?'현장 에이전트 · BACnet/IP':x==='edge-mqtt'?'현장 에이전트 · MQTT 구독':x==='mqtt'?'외부 MQTT 구독':x==='direct'?'센서 직접 PUSH':x==='push'?'게이트웨이 HTTP PUSH':x}</option>
                     ))}
                   </select>
                 </label>
@@ -769,10 +769,11 @@ function Manage({ tab }: { tab: number }) {
                 {direct || mqtt ? <label>JSON 측정값 경로<input name="value_path" required defaultValue={candidate?.path||"value"} maxLength={120}/></label> : push ? <GatewayChoice key={(candidate?.gateway||gateway?.gateway_id||'')+source} selected={candidate?.gateway||gateway?.gateway_id||''} gateways={data.gateways} driver={edge?source.slice(5):''}/>:input('주소', 'address', 'number', '10')}
                 {edge&&<>
                   {source==='edge-mqtt'?input('정확한 토픽 (숫자 본문)','edgeTopic','text','larix/temp'):
-                    input(source==='edge-modbus'?'입력 레지스터 (0부터)':'Analog Value 번호','channel','number','0')}
-                  {source==='edge-modbus'&&input('장치 번호 (1~247)','device','number','1')}
+                    source==='edge-rtu'?<label>레지스터 주소 (0부터)<input name="channel" type="number" min={0} max={65535} required defaultValue={0}/></label>:input(source==='edge-modbus'?'입력 레지스터 (0부터)':'Analog Value 번호','channel','number','0')}
+                  {source==='edge-rtu'&&<label>읽기 방식<select name="function" defaultValue="4"><option value="4">FC04 · 입력 레지스터</option><option value="3">FC03 · 보유 레지스터</option></select></label>}
+                  {['edge-modbus','edge-rtu'].includes(source)&&<label>장치 번호 (1~247)<input name="device" type="number" min={1} max={247} required defaultValue={1}/></label>}
                   {input('측정값 배율','multiplier','number','1')}
-                  <p>통합 에이전트 v1.1 이상이 필요합니다. 등록하면 다음 상태 보고부터 시험 수집합니다. MQTT 주기는 예상 수신 간격입니다.</p>
+                  {source==='edge-rtu'?<p>v1.5 이상 · 현장 콘솔에서 RS-485 회선을 먼저 등록하세요. 같은 회선의 장비는 장치 번호로 구분합니다. 부호 없는 16비트 값 1개를 읽어 배율을 적용합니다.</p>:<p>통합 에이전트 v1.1 이상이 필요합니다. 등록하면 다음 상태 보고부터 시험 수집합니다. MQTT 주기는 예상 수신 간격입니다.</p>}
                 </>}
                 {input('단위', 'unit', 'text', candidate?'':'degC')}
                 {input('주기 (초)', 'period', 'number', '60')}
@@ -897,8 +898,8 @@ function GatewayChoice({selected,gateways,driver}:{selected:string,gateways:Item
       <option value="">장비 선택</option>
       {available.map(g=><option key={g.gateway_id} value={g.gateway_id}>{g.name} · {g.gateway_id}</option>)}
     </select></label>
-    {['modbus','bacnet'].includes(driver)&&<label>현장 장비<select key={gid} name="edgeLink" defaultValue="" disabled={!gw}>
-      <option value="">기본 장비</option>
+    {['modbus','bacnet','rtu'].includes(driver)&&<label>{driver==='rtu'?'RS-485 회선':'현장 장비'}<select key={gid} name="edgeLink" defaultValue="" disabled={!gw} required={driver==='rtu'}>
+      <option value="">{driver==='rtu'?'회선 선택':'기본 장비'}</option>
       {links.map(([id])=><option key={id} value={id}>{id}</option>)}
     </select><small>{!gw?'게이트웨이를 먼저 선택하세요.':links.length?'추가 장비 '+links.length+'대 · 최근 보고 기준':'추가 장비는 현장 콘솔 → 통신 설정에서 등록하세요.'}</small></label>}
   </>

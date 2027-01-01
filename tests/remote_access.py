@@ -57,9 +57,9 @@ def run(folder):
               unit="degC",address=0,edge=dict(driver="modbus",channel=17))
     res=c.post("/api/v1/manage/sensors",json=spec,headers=headers)
     assert res.status_code==200 and res.json()["state"]=="testing",res.text
-    def inputs(links=None):
+    def inputs(links=None,rtu=False):
         body=dict(pending=0,retrying=0,held=0,recovered=0,oldest_s=0,last_ack=None,
-                  remote=dict(agent.status(),integrated=True,links=links))
+                  remote=dict(agent.status(),integrated=True,links=links,rtu=rtu))
         return c.post(hb,json=body,headers={"X-Gateway-Key":"local"}).json()["inputs"]
     assert inputs()[0]["edge"]["channel"]==17
     second=dict(spec,name="Second",point_id="site.a.c.temp",edge=dict(spec["edge"],link="meter-b"))
@@ -72,6 +72,16 @@ def run(folder):
     assert register().status_code==200
     assert [r["edge"]["link"] for r in inputs({"meter-b":"modbus"})]==["","meter-b"]
     assert len(inputs())==1
+    buses={"line1":"rtu","meter-b":"modbus"}
+    inputs(buses,True)
+    second=dict(spec,name="Serial",point_id="site.a.d.temp",edge=dict(driver="rtu",link="line1",device=7,channel=0,function=3))
+    for bad in (dict(link=""),dict(link="meter-b"),dict(device=0),dict(device=248),dict(function=6)):
+        assert c.post("/api/v1/manage/sensors",headers=headers,json=dict(second,edge=dict(second["edge"],**bad))).status_code==422
+    assert register().status_code==200
+    assert inputs(buses,True)[2]["edge"]["function"]==3
+    assert len(inputs({"meter-b":"modbus"}))==2
+    assert len(inputs())==1
+    print("RTU validation and driver filtering passed")
     print("Gateway link registration and legacy filtering passed")
     with connect() as db:
         db.execute("UPDATE points SET state='maintenance'")

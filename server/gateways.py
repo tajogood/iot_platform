@@ -172,7 +172,8 @@ def heartbeat(gid:str, x_gateway_key:str=Header(default=""), report:QueueReport|
                         WHERE site_id=%s AND source='push' AND spec->>'gateway_id'=%s
                         AND jsonb_typeof(spec->'edge')='object' AND state IN ('testing','operating')
                         AND (coalesce(spec->'edge'->>'link','')='' OR %s)
-                        ORDER BY point_id""",(SITE,gid,report.remote.links is not None)).fetchall()
+                        AND (spec->'edge'->>'driver'!='rtu' OR %s)
+                        ORDER BY point_id""",(SITE,gid,report.remote.links is not None,report.remote.rtu)).fetchall()
                 return result
     return {"ok":True}
 

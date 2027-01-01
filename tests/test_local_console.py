@@ -115,6 +115,21 @@ class Offline(unittest.TestCase):
                 server.shutdown()
                 thread.join()
 
+    def test_serial_settings(self):
+        fields=self.status()["fields"]
+        bus=dict(id="line1",driver="rtu",path="COM3" if os.name=="nt" else "/dev/ttyUSB0",baud="9600",parity="E",stop="1")
+        def save(*links):
+            return console.request("/settings",dict(fields=fields,links=list(links),revision=self.status()["revision"]))
+        for bad in (dict(path="socket://localhost:1234"),dict(path="/dev/ttyUSB0/../null"),dict(baud=0),dict(parity="X"),dict(stop="3")):
+            with self.assertRaises(ValueError):
+                save(dict(bus,**bad))
+        with self.assertRaises(ValueError):
+            save(bus,dict(bus,id="line2"))
+        self.assertEqual(save(bus)["links"]["line1"]["baud"],9600)
+        self.edge.refresh(self.db)
+        self.assertEqual(self.edge.health()["links"],{"line1":"rtu"})
+        self.assertNotIn(bus["path"],json.dumps(self.edge.health()))
+
     def test_named_device_refresh_and_protection(self):
         link=dict(id="meter-b",driver="modbus",host="192.168.1.20",port=502)
         fields=self.status()["fields"]

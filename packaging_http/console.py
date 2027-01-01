@@ -58,10 +58,21 @@ def change(db,cfg,body):
     links={}
     for item in entries:
         name,driver=item["id"],item["driver"]
+        if not re.fullmatch("[a-z][a-z0-9_-]{0,31}",name) or name in links:
+            raise ValueError()
+        if driver=="rtu":
+            path=item["path"]
+            pattern=r"COM[1-9][0-9]{0,2}" if os.name=="nt" else r"/dev/tty(USB|ACM|S|AMA)[0-9]{1,4}"
+            baud,parity,stop=int(item["baud"]),item["parity"],int(item["stop"])
+            if (not re.fullmatch(pattern,path) or any(v.get("path")==path for v in links.values())
+                    or baud not in (1200,2400,4800,9600,19200,38400,57600,115200)
+                    or parity not in ("N","E","O") or stop not in (1,2)):
+                raise ValueError()
+            links[name]=dict(driver=driver,path=path,baud=baud,parity=parity,stop=stop)
+            continue
         host=ipaddress.IPv4Address(item["host"])
         port=int(item["port"])
-        if (not re.fullmatch("[a-z][a-z0-9_-]{0,31}",name) or name in links
-                or driver not in ("modbus","bacnet") or not 1<=port<=65535
+        if (driver not in ("modbus","bacnet") or not 1<=port<=65535
                 or host.is_multicast or host.is_unspecified or int(host)==4294967295
                 or (driver=="bacnet" and not new["local"])):
             raise ValueError()
@@ -96,7 +107,7 @@ def status(db,cfg):
     last={r["point"]:dict(r) for r in db.execute("SELECT * FROM local_last")}
     for r in plan.get("rows",[]):
         pid=r["point_id"]
-        sensors.append(dict(id=pid,link=r["edge"].get("link",""),driver=r["edge"]["driver"],seconds=r["seconds"],
+        sensors.append(dict(id=pid,device=r["edge"].get("device",1),channel=r["edge"].get("channel"),function=r["edge"].get("function",4),link=r["edge"].get("link",""),driver=r["edge"]["driver"],seconds=r["seconds"],
                             error=pid in worker.get("errors",[]),last=last.get(pid)))
     counts=db.execute("""SELECT count(*) AS total,count(CASE WHEN due IS NULL THEN 1 END) AS held,
            count(CASE WHEN due IS NOT NULL AND attempts>0 THEN 1 END) AS retrying FROM pending""").fetchone()

@@ -47,6 +47,49 @@ class EdgeChecks(unittest.TestCase):
             self.assertEqual(edge.modbus(dict(channel=17,device=1)),210)
             t.join(3)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"),"Linux PTY")
+    def test_rtu_multidrop(self):
+        import select
+        import tty
+        from threading import Thread
+        from pymodbus.framer.rtu import FramerRTU
+        master,slave=os.openpty()
+        self.addCleanup(os.close,master)
+        self.addCleanup(os.close,slave)
+        tty.setraw(slave)
+        cfg=dict(links={"line1":dict(driver="rtu",path=os.ttyname(slave),baud=9600,parity="N",stop=1)})
+        edge=Edge(self.folder,"gw-02",cfg)
+        box=Outbox(self.folder/"serial.db","gw-02")
+        self.addCleanup(box.db.close)
+        def frame(body):
+            return body+FramerRTU.compute_CRC(body).to_bytes(2,"big")
+        requests=[]
+        def meter():
+            for val in (175,238,255,190):
+                req=b""
+                while len(req)<8:
+                    if not select.select([master],[],[],4)[0]:
+                        return
+                    req+=os.read(master,8-len(req))
+                requests.append(req)
+                reply=frame(req[:2]+bytes([2,0,val]))
+                if val==255:
+                    reply=reply[:-1]+bytes([reply[-1]^1])
+                os.write(master,reply)
+        thread=Thread(target=meter,daemon=True)
+        thread.start()
+        pairs=[(1,3),(2,4),(3,4),(4,3)]
+        plan=[dict(point_id="site.a.room.m"+str(unit),seconds=60,edge=dict(driver="rtu",link="line1",
+              channel=17,device=unit,function=fc,multiplier=0.1)) for unit,fc in pairs]
+        edge.sync(200,dict(inputs=plan),None,self.agent)
+        asyncio.run(edge.cycle(box))
+        thread.join(5)
+        self.assertEqual(requests,[frame(bytes([unit,fc,0,17,0,1])) for unit,fc in pairs])
+        rows=[json.loads(x[0])["readings"][0] for x in box.db.execute("SELECT body FROM pending ORDER BY rowid")]
+        self.assertEqual([r["value"] for r in rows],[17.5,23.8,None,19.0])
+        self.assertEqual(rows[2]["quality"],"comm_error")
+        self.assertEqual(edge.errors,{"site.a.room.m3"})
+
     def test_inputs(self):
         edge=Edge(self.folder,"gw-02",{"modbus":"meter","bacnet":"bac","mqtt":"broker"})
         box=Outbox(self.folder/"test.db","gw-02")

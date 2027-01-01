@@ -13,6 +13,14 @@ from gateway import local
 from gateway.outbox import Outbox, utc
 
 
+def serial_available():
+    try:
+        import serial
+        return hasattr(serial,"serial_for_url")
+    except ImportError:
+        return False
+
+
 class Edge:
     def __init__(self, folder, gid, config):
         self.folder, self.gid, self.config = folder, gid, config
@@ -29,7 +37,9 @@ class Edge:
         self.due = {}
 
     def health(self):
-        return dict(links={k:v["driver"] for k,v in self.config.get("links",{}).items()},integrated=True,inputs=len(self.plan),errors=len(self.errors),
+        ready=serial_available()
+        return dict(rtu=ready,links={k:v["driver"] for k,v in self.config.get("links",{}).items()
+                                    if ready or v["driver"]!="rtu"},integrated=True,inputs=len(self.plan),errors=len(self.errors),
                     ota=self.ota,update_error=self.update_error)
 
     def sync(self, code, reply, endpoint, agent):
@@ -74,12 +84,24 @@ class Edge:
         return self.config[driver],int(self.config.get(driver+"_port",502 if driver=="modbus" else 47808))
 
     def modbus(self, spec):
-        from pymodbus.client import ModbusTcpClient
-        host,port=self.address(dict(spec,driver="modbus"))
-        client=ModbusTcpClient(host,port=port,
-                               timeout=2,retries=0)
+        from pymodbus.client import ModbusTcpClient, ModbusSerialClient
+        if spec.get("driver")=="rtu":
+            bus=self.config["links"][spec["link"]]
+            if bus["driver"]!="rtu" or not 1<=spec["device"]<=247:
+                raise ValueError("Invalid serial bus or unit")
+            client=ModbusSerialClient(bus["path"],baudrate=bus["baud"],parity=bus["parity"],
+                                      bytesize=8,stopbits=bus["stop"],timeout=1,retries=0)
+        else:
+            host,port=self.address(dict(spec,driver="modbus"))
+            client=ModbusTcpClient(host,port=port,timeout=2,retries=0)
         try:
-            result=client.read_input_registers(spec["channel"],count=1,device_id=spec["device"])
+            if spec.get("driver")=="rtu":
+                if not client.connect():
+                    raise OSError("Serial port unavailable")
+                # Each poll opens a new client, so leave a frame gap even across units.
+                time.sleep(max(0.00175,3.5*(9+(bus["parity"]!="N")+bus["stop"])/bus["baud"]))
+            read={3:client.read_holding_registers,4:client.read_input_registers}[spec.get("function",4)]
+            result=read(spec["channel"],count=1,device_id=spec["device"])
             if result.isError():
                 raise OSError("Modbus read")
             return result.registers[0]
@@ -155,7 +177,7 @@ class Edge:
                 self.errors.add(pid)
                 continue
             try:
-                if spec["driver"]=="modbus":
+                if spec["driver"] in ("modbus","rtu"):
                     raw=await asyncio.to_thread(self.modbus,spec)
                 elif spec["driver"]=="bacnet":
                     raw=await self.bacnet(spec)

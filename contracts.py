@@ -36,7 +36,8 @@ class Conversion(Strict):
 
 class EdgeInput(Strict):
     link: str = Field(default="",pattern=r"^([a-z][a-z0-9_-]{0,31})?$")
-    driver: Literal["modbus","bacnet","mqtt"]
+    driver: Literal["modbus","bacnet","mqtt","rtu"]
+    function: Literal[3,4] = 4
     channel: int = Field(default=0, ge=0, le=65535)
     device: int = Field(default=1, ge=1, le=247)
     topic: str = Field(default="", max_length=180, pattern=r"^[a-zA-Z0-9_./-]*$")
@@ -78,6 +79,8 @@ class Sensor(Strict):
     def validate_spec(self):
         if self.edge:
             if (self.source!="push" or self.gateway_id in ("gw-01","_direct","_mqtt")
+                    or (self.edge.driver=="rtu" and not self.edge.link)
+                    or (self.edge.driver!="rtu" and self.edge.function!=4)
                     or (self.edge.driver=="mqtt" and self.edge.link)
                     or (self.edge.driver=="mqtt")!=bool(self.edge.topic)):
                 raise ValueError("현장 게이트웨이와 수집 방식을 확인하세요")

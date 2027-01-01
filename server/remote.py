@@ -10,7 +10,8 @@ from transport import GATEWAY, SITE
 
 
 class Health(Strict):
-    links: dict[Annotated[str,Field(pattern=r"^[a-z][a-z0-9_-]{0,31}$")],Literal["modbus","bacnet"]] | None = Field(default=None,max_length=64)
+    links: dict[Annotated[str,Field(pattern=r"^[a-z][a-z0-9_-]{0,31}$")],Literal["modbus","bacnet","rtu"]] | None = Field(default=None,max_length=64)
+    rtu: StrictBool = False
     integrated: bool = False
     inputs: int = Field(default=0,ge=0)
     errors: int = Field(default=0,ge=0)
