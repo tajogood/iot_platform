@@ -1,6 +1,7 @@
+import {version} from './agentPackages'
 import * as React from 'react'
 import {useEffect,useState} from 'react'
-type Health={cpu:number|null,memory:number|null,free:number,total:number,uptime:number,period:number,boot:string,can_restart:boolean,events:[number,string][]}
+type Health={version?:string,system?:string,release?:string,arch?:string,cpu:number|null,memory:number|null,free:number,total:number,uptime:number,period:number,boot:string,can_restart:boolean,events:[number,string][]}
 type Job={id:string,action:string,status:string,actor:string,reason:string,period:number,previous:number,created:string,finished:string|null}
 type Data={report?:{health?:Health,stale:boolean,received_at:string},jobs:Job[],trial?:boolean,logs?:{kind:string,happened_at:string}[]}
 const events:Record<string,string>={started:'프로그램 시작',online:'통신 연결',offline:'통신 단절',configured:'설정 적용',settings_error:'설정 적용 오류'}
@@ -41,6 +42,9 @@ export function Remote({gid,api}:{gid:string,api:(path:string,method?:string,bod
     {data?.trial&&<p>체험판은 실제 장비에 연결되지 않습니다. 등록된 장비의 작업 기록을 확인할 수 있습니다.</p>}
     {data&&!h&&<p>장비 상태 보고 대기 · 수집기 또는 HTTP 전송 프로그램을 연결하면 자원 사용량과 설정이 표시됩니다.</p>}
     {h&&<><div className="meta">마지막 보고 {when(data!.report!.received_at)} · {data?.report?.stale?'보고 지연':'통신 정상'} · 실행 {Math.floor(h.uptime/60)}분</div>
+      <div className="meta"><b>{gid==='gw-01'?'MQTT 수집기':'HTTP 전송기'} · {h.version?'v'+h.version:'버전 미보고'}</b>　{[h.system,h.release,h.arch].filter(Boolean).join(' · ')}
+        {gid!=='gw-01'&&h.version&&<div>{h.version===version?'배포 버전과 일치':'배포 버전 v'+version+'과 다름 · 상단 다운로드에서 확인하세요.'}</div>}
+      </div>
       <div className="teamRoles"><div>CPU<b>{h.cpu==null?'측정 대기':h.cpu+'%'}</b></div><div>메모리<b>{h.memory==null?'미지원':h.memory+'%'}</b></div>
       <div>디스크 여유<b>{gb(h.free)} / {gb(h.total)} GiB</b></div></div>
       <div className="alert-tools">상태 보고 주기 · 현재 {h.period}초

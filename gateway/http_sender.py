@@ -64,13 +64,19 @@ def send_one(box, endpoint):
     return 2
 
 
-def run(box, endpoint, agent):
+def run(box, endpoint, agent, interactive=False):
     report_at = 0
     failures = 0
     while True:
         try:
             if time.monotonic() >= report_at:
                 code, reply = endpoint.post("heartbeat", json.dumps(dict(**box.stats(), remote=agent.status())))
+                if interactive:
+                    if code != 200:
+                        raise ValueError({401:"장비 ID와 키를 확인하세요.",403:"수신 중지 또는 접근 제한입니다.",
+                                          422:"서버를 먼저 업데이트하세요."}.get(code,"서버 주소와 연결을 확인하세요."))
+                    print("연결 확인 · 전송 대기 중 · 종료 Ctrl+C", flush=True)
+                    interactive = False
                 agent.log("online" if code==200 else "offline")
                 changed = agent.apply(reply.get("agent_task")) if code==200 else False
                 report_at = time.monotonic() + (0 if changed else agent.period)

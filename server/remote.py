@@ -10,6 +10,10 @@ from transport import GATEWAY, SITE
 
 
 class Health(Strict):
+    version: str | None = Field(default=None, pattern=r"^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$")
+    system: str | None = Field(default=None, max_length=32)
+    release: str | None = Field(default=None, max_length=96)
+    arch: str | None = Field(default=None, max_length=32)
     boot: UUID
     applied: UUID | None
     period: Literal[10,30,60]

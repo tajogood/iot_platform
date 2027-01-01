@@ -1,5 +1,4 @@
 import os
-import paho.mqtt.client as mqtt
 
 SITE = "demo"
 GATEWAY = "gw-01"
@@ -9,6 +8,7 @@ DATA, ACK = ROOT + "readings", ROOT + "ack"
 
 
 def start(identity, topic, handler):
+    import paho.mqtt.client as mqtt
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=identity)
     client.tls_set("certs/ca.crt", f"certs/{identity}.crt", f"certs/{identity}.key")
 

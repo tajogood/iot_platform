@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from gateway.remote import Agent
+from gateway.remote import Agent, VERSION
 from server.gateways import inbound, digest
 from server.ingest import connect, Receiver
 from server.registry import manage
@@ -49,6 +49,8 @@ def run(folder):
     assert c.get(path).status_code==403
     assert c.post(hb,headers={'X-Gateway-Key':'wrong'}).status_code in (401,403)
     assert heartbeat() is None
+    health=c.get(path,headers=headers).json()["report"]["health"]
+    assert health["version"]==VERSION and health["system"] and health["arch"]
     task=dict(action='configure',period=10,previous=60,boot=agent.boot,reason="test")
     def issue(**changes):
         return c.post(path,headers=headers,json={**task,**changes})

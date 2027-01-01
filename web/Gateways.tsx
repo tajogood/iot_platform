@@ -1,3 +1,4 @@
+import {Downloads} from './Downloads'
 import {Remote} from './Remote'
 import {Diagnostics} from './Diagnostics'
 import {useDevices} from './DeviceTree'
@@ -110,6 +111,7 @@ export function Gateways(){
       <button onClick={()=>{fail('');void refresh()}}>새로고침</button>
       <button value="new" disabled={busy||manual||!!issued} onClick={()=>{nav.reset();edit(null);fail('')}}>+ 게이트웨이 등록</button>
     </div>
+    <Downloads/>
     {manual&&<form onSubmit={e=>{e.preventDefault();fail('')
       const d=new FormData(e.currentTarget)
       setCredentials({actor:String(d.get('actor')),key:String(d.get('key'))})}}>

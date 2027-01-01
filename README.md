@@ -397,3 +397,15 @@ JSON 예시 `{"env":{"temp":245,"rh":57,"ref":220}}`에서 아래 항목을 함�
 - 재시작은 기본 차단됩니다. 필요한 현장에서만 ALLOW_AGENT_RESTART=yes 환경 변수로 프로그램을 실행합니다. Compose에서는 ALLOW_AGENT_RESTART=yes docker compose up -d --build gateway 명령을 사용합니다. 수집기 또는 HTTP 전송기 프로세스만 다시 시작하며 잠시 통신이 중단됩니다.
 - 마지막 보고가 125초를 넘으면 요청을 차단합니다. 요청 전달 기한은 150초이며 다음 MQTT STATUS 또는 HTTP heartbeat에서 전달합니다. 시간 초과 시 실제 적용 여부를 새 보고에서 확인하세요. 재시작 완료는 새 프로세스의 보고까지 기다립니다.
 - 통합 테스트는 빈 임시 PostgreSQL DB에 REMOTE_TEST_DATABASE_URL을 지정하고 저장소 루트에서 PYTHONPATH=. python tests/remote_access.py 로 실행합니다. MQTT 발행과 프로세스 재시작은 테스트 대역을 사용합니다.
+
+### 현장 PC에 HTTP 전송기 설치 및 업데이트
+
+**게이트웨이 관리 → 게이트웨이 프로그램 다운로드**에서 Windows, Linux 또는 macOS를 선택하고 ZIP을 받습니다. Python 3.10 이상과 표준 sqlite3 모듈이 필요합니다. Windows에서는 py 실행기를 사용합니다. OS별 실행 스크립트와 공통 Python 소스를 제공합니다. MQTT 수집기와 Modbus·BACnet 드라이버는 기존 Docker 설치를 사용합니다.
+
+1. 운영 서버를 먼저 업데이트한 뒤 HTTP PUSH 게이트웨이를 등록합니다. 체험판은 실제 장비 연결을 지원하지 않습니다.
+2. SHA-256을 화면 값과 대조하고 압축을 풉니다. Windows에서 install.cmd, Linux와 macOS에서 sh install.sh 를 실행합니다. 프로그램은 사용자 홈 아래 .larix-iot/버전 폴더에 설치됩니다.
+3. 설치된 폴더에서 start.cmd 또는 sh start.sh 를 실행하고 운영 서버의 HTTPS 주소, 게이트웨이 ID, 장비 키를 입력합니다. 키는 저장하지 않습니다. 창을 열어 두고 원격 관리에서 버전과 OS, 커널 릴리스, CPU 아키텍처를 확인합니다. 대화형 실행에서 재시작 시 다시 입력해야 하므로 무인 운영은 기존 IOT_URL과 GW_KEY 환경 변수를 사용하는 launcher.py gw-02 run 방식으로 실행하세요.
+4. 센서 수집 프로그램은 같은 사용자로 실행하고 설치 폴더에서 python launcher.py gw-02 add < readings.json 으로 측정값 배열을 넣습니다. 전송기 자체는 센서를 폴링하지 않습니다. python launcher.py gw-02 status 로 대기열을 확인합니다.
+5. 버전 변경 시 이전 프로세스를 종료한 후 새 버전을 시작합니다. 복귀 시 새 프로세스를 종료하고 이전 버전을 실행합니다. 기본 대기열은 사용자 홈의 .larix-iot/state에 유지됩니다. 기존 소스 설치에서 이전할 때는 양쪽 프로세스에 GATEWAY_STATE로 기존 대기열의 절대 경로를 지정하세요. 동시에 전송기 두 개를 실행하지 마세요.
+
+배포 담당자는 패키지 내용이 변경될 때 gateway/remote.py의 VERSION을 올리고 저장소 루트에서 python packaging_http/build.py 로 web/agentPackages.ts를 재생성하세요. python -m unittest discover -s tests -p test_packages.py 로 포함 파일과 체크섬을 검증합니다. Linux에서는 임시 홈 설치와 로컬 HTTP 전송도 검사합니다. 현재 업데이트는 수동 방식이며 펌웨어 쓰기나 원격 자동 설치를 수행하지 않습니다.
