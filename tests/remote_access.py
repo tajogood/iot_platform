@@ -19,7 +19,7 @@ from gateway.remote import Agent, VERSION
 from server.gateways import inbound, digest
 from server.ingest import connect, Receiver
 from server.registry import manage
-from server import profiles
+from server import profiles, fleet
 from transport import SITE, GATEWAY, STATUS, CONFIG
 
 
@@ -32,6 +32,7 @@ def run(folder):
             raise RuntimeError("empty test database required")
         for name in ("device_profiles","profile_devices","points","point_configs","rule_progress","console_users","push_gateways","push_queue_status","agent_jobs","gateway_status","device_history"):
             db.execute(re.search(r"CREATE TABLE IF NOT EXISTS "+name+r"\s*\(.*?\);",sql,re.S).group())
+        db.execute(sql[sql.index("CREATE TABLE IF NOT EXISTS fleet_groups"):])
         db.execute("CREATE TABLE tenant_points(site_id text,point_id text,customer_id int)")
         db.execute("ALTER TABLE agent_jobs ADD COLUMN IF NOT EXISTS target text")
         db.execute("ALTER TABLE agent_jobs ADD COLUMN IF NOT EXISTS diagnostic jsonb")
@@ -302,6 +303,68 @@ def run(folder):
     assert state()=="applied"
     assert c.post(url,headers={"X-Gateway-Key":"local"}).status_code==409
     print("OTA delivery and target confirmation passed")
+    base="/api/v1/manage/gateways/fleet"
+    def post(suffix,body,status=200):
+        res=c.post(base+suffix,headers=headers,json=body)
+        assert res.status_code==status,res.text
+        return res.json()
+    def latest():
+        return c.get(base,headers=headers).json()["runs"][0]
+    with connect() as db:
+        db.execute("""INSERT INTO push_gateways(site_id,gateway_id,name,location,token_digest,timeout_s)
+                   VALUES (%s,'gw-03','Third','',%s,180)""",(SITE,digest("third")))
+    group=dict(name="North",members=["gw-02","gw-03"],revision=0)
+    assert c.get(base).status_code==403
+    post("/groups",dict(group,members=["gw-02","gw-02"]),422)
+    post("/groups",group)
+    post("/groups",group,409)
+    start=dict(name="North",revision=1,action="configure",target="30",reason="batch")
+    post("/runs",dict(start,revision=2),409)
+    rid=post("/runs",start)["id"]
+    post("/runs",start,409)
+    def control(op):
+        return post("/runs/"+rid,dict(op=op,reason="qa"))
+    fleet.advance()
+    fleet.advance()
+    assert [i["status"] for i in latest()["items"]]==["pending","queued"]
+    control("pause")
+    assert agent.apply(heartbeat())
+    heartbeat()
+    fleet.advance()
+    assert latest()["state"]=="paused" and latest()["items"][1]["status"]=="queued"
+    control("resume")
+    fleet.advance()
+    fleet.advance()
+    assert [i["status"] for i in latest()["items"]]==["applied","failed"]
+    third=Agent(folder,"gw-03")
+    def report_third():
+        body=dict(pending=0,retrying=0,held=0,recovered=0,oldest_s=0,last_ack=None,remote=third.status())
+        return c.post(hb.replace("gw-02","gw-03"),json=body,headers={"X-Gateway-Key":"third"}).json()["agent_task"]
+    report_third()
+    control("retry")
+    fleet.advance()
+    assert [i["gid"] for i in latest()["items"]]==["gw-03"]
+    assert third.apply(report_third())
+    report_third()
+    fleet.advance()
+    assert latest()["items"][0]["status"]=="applied"
+    rid=post("/runs",start)["id"]
+    fleet.advance()
+    assert latest()["items"][0]["status"]=="skipped"
+    control("stop")
+    fleet.advance()
+    assert latest()["items"][1]["status"]=="cancelled"
+    update_report("1.0.0")
+    rid=post("/runs",dict(start,action="update",target=VERSION))["id"]
+    fleet.advance()
+    assert update_report("1.0.0")["target"]==VERSION
+    with connect() as db:
+        db.execute("UPDATE agent_jobs SET expires=clock_timestamp() WHERE status='pending'")
+    fleet.advance()
+    assert latest()["state"]=="paused" and latest()["items"][0]["status"]=="failed"
+    control("stop")
+    fleet.advance()
+    print("Fleet sequential delivery, pause/resume, scoped retry, skip, stop and OTA timeout passed")
 
     path=f'/api/v1/manage/gateways/{GATEWAY}/remote'
     agent=Agent(folder,GATEWAY)

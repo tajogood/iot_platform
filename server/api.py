@@ -10,7 +10,7 @@ from server.external_mqtt import subscriber
 from server.monitor import capture
 from server.customers import customers
 from server.staff import staff
-from server import alerts, rules, reports, advice, ops, spreadsheets, discovery, controls, automation, boards, profiles
+from server import fleet, alerts, rules, reports, advice, ops, spreadsheets, discovery, controls, automation, boards, profiles
 from server.history import router, require_key
 from server.rollups import worker
 from fastapi.staticfiles import StaticFiles
@@ -27,6 +27,7 @@ async def lifespan(app):
     client = start("server", (DATA, STATUS), receiver)
     app.state.mqtt = client
     field = asyncio.create_task(subscriber.run())
+    rollout = asyncio.create_task(fleet.worker())
     watcher = asyncio.create_task(ops.watch())
     engine = asyncio.create_task(rules.worker())
     mailer = asyncio.create_task(alerts.worker())
@@ -38,13 +39,14 @@ async def lifespan(app):
     finally:
         discovery.scanner.stop()
         field.cancel()
+        rollout.cancel()
         watcher.cancel()
         engine.cancel()
         mailer.cancel()
         quality.cancel()
         dispatch.cancel()
         task.cancel()
-        await asyncio.gather(field,watcher,engine,mailer,quality,dispatch,task, return_exceptions=True)
+        await asyncio.gather(field,rollout,watcher,engine,mailer,quality,dispatch,task, return_exceptions=True)
         client.disconnect()
         client.loop_stop()
         if receiver.db:

@@ -375,3 +375,17 @@ CREATE TABLE IF NOT EXISTS agent_jobs (
 ALTER TABLE agent_jobs ADD COLUMN IF NOT EXISTS target text;
 ALTER TABLE agent_jobs ADD COLUMN IF NOT EXISTS diagnostic jsonb;
 CREATE INDEX IF NOT EXISTS agent_history ON agent_jobs(site_id,gateway_id,created DESC);
+
+CREATE TABLE IF NOT EXISTS fleet_groups (
+    site_id text NOT NULL, name text NOT NULL, members text[] NOT NULL,
+    revision integer NOT NULL DEFAULT 1, PRIMARY KEY(site_id,name)
+);
+CREATE TABLE IF NOT EXISTS fleet_runs (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), site_id text NOT NULL,
+    name text NOT NULL, actor text NOT NULL, reason text NOT NULL,
+    action text NOT NULL, target text NOT NULL, items jsonb NOT NULL,
+    state text NOT NULL DEFAULT 'running', created timestamptz NOT NULL DEFAULT clock_timestamp(),
+    parent uuid
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_active_fleet ON fleet_runs(site_id)
+    WHERE state IN ('running','paused','stopping');

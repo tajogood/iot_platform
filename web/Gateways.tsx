@@ -1,3 +1,4 @@
+import {Fleet} from "./Fleet"
 import {Downloads} from './Downloads'
 import {Remote} from './Remote'
 import {Diagnostics} from './Diagnostics'
@@ -112,6 +113,7 @@ export function Gateways(){
       <button value="new" disabled={busy||manual||!!issued} onClick={()=>{nav.reset();edit(null);fail('')}}>+ 게이트웨이 등록</button>
     </div>
     <Downloads/>
+    {!manual&&<Fleet rows={rows} visible={visible.map(r=>r.gateway_id)} api={api}/>}
     {manual&&<form onSubmit={e=>{e.preventDefault();fail('')
       const d=new FormData(e.currentTarget)
       setCredentials({actor:String(d.get('actor')),key:String(d.get('key'))})}}>
