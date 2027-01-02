@@ -55,7 +55,18 @@ class LinkResult(Strict):
     code: Literal["ok","read","save","changed"]
 
 
+class Recovery(Strict):
+    managed: StrictBool
+    restarts: int = Field(ge=0,le=5)
+    last_exit: Literal["","collector","sender","exit"]
+    waiting: int = Field(ge=0)
+    isolated: int = Field(ge=0)
+    restored: int = Field(ge=0)
+    reconnections: int = Field(ge=0)
+
+
 class Health(Strict):
+    recovery: Recovery | None = None
     catalog: Catalog | None = None
     link_result: LinkResult | None = None
     can_probe: StrictBool = False

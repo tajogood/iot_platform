@@ -5,7 +5,7 @@
 </style>
 <header><div><b>LARIX</b> 현장 관리 콘솔<span id="identity">로컬 연결 중</span></div></header>
 <main><div class="bar"><h1>게이트웨이 상태</h1><small id="stamp"></small><button id="refresh">새로고침</button></div>
-<output role="alert" id="error"></output><div id="notice"></div><aside id="cards"></aside><p id="polling"></p>
+<output role="alert" id="error"></output><div id="notice"></div><aside id="cards"></aside><p id="polling"></p><p id="recovery"></p>
 <nav><button aria-pressed="true">센서 상태</button><button>미전송 데이터</button><button>수집 로그</button><button>통신 설정</button></nav>
 <output id="message" role="status"></output>
 <section><div class="bar"><input type="search" id="search" placeholder="센서 또는 장비 ID" aria-label="센서 ID 검색"><label><input type="checkbox" id="problem"> 이상만 보기</label></div>
@@ -110,6 +110,8 @@ function render(){
  const live=worker&&now-worker<45, online=link.code===200&&now-link.at<125,expired=!sync||now-sync>=86400
  $('stamp').textContent=when(now)+' 기준';$('identity').textContent=gid+' · v'+version
  $('notice').textContent=expired?'유효한 수집 설정이 없습니다. 중앙 서버 연결과 인증 상태를 확인하세요.':!online?'마지막 동기화 설정 만료 예정 '+when(sync+86400):''
+ const rec=data.recovery
+ $('recovery').textContent=rec?(rec.managed?'자동 복구 감시 사용':'자동 재시작 미사용')+' · 시작 직전 연속 재시작 '+rec.restarts+'회 · 중앙 재연결 '+rec.reconnections+'회 · Modbus 장기 대기 '+rec.isolated+'대 · 통신 복구 '+rec.restored+'회':''
  const p=data.polling
  $('polling').textContent=p?'Modbus · 실행 후 읽기 시도 '+p.reads+'회 · 묶음으로 줄인 요청 '+p.merged+'회 · 개별 읽기 전환 '+p.fallbacks+'회 · 재시도 대기 '+p.waiting+'대':''
  const rows=sensors.map(s=>{

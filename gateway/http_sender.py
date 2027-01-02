@@ -64,12 +64,21 @@ def send_one(box, endpoint):
     return 2
 
 
+def retry_after(code,failures):
+    if code in (401,403,422,429):
+        return 60
+    return min(60,2**min(6,failures))
+
+
 def run(box, endpoint, agent, interactive=False):
     report_at = 0
     reported_result = None
-    failures = 0
+    failures = missed = 0
+    blocked=False
     while True:
         try:
+            if agent.edge:
+                agent.edge.sent_at=time.monotonic()
             result = (agent.edge.probe_result() or agent.edge.link_result()) if agent.edge else None
             if time.monotonic() >= report_at or (result and result["id"]!=reported_result):
                 reported_result = result["id"] if result else None
@@ -85,7 +94,13 @@ def run(box, endpoint, agent, interactive=False):
                 if agent.edge:
                     agent.edge.sync(code, reply, endpoint, agent)
                 changed = agent.apply(task) if task and task.get("action")!="update" else False
-                report_at = time.monotonic() + (0 if changed else agent.period)
+                missed=0 if code==200 else missed+1
+                blocked=code in (401,403,429) or (blocked and code!=200)
+                interval=retry_after(code,missed) if missed else agent.period
+                report_at = time.monotonic() + (0 if changed else interval)
+            if blocked:
+                time.sleep(max(0,report_at-time.monotonic()))
+                continue
             delay = send_one(box, endpoint)
             if delay >= 2:
                 failures = min(5, failures+1)
@@ -93,7 +108,7 @@ def run(box, endpoint, agent, interactive=False):
             elif not delay:
                 failures = 0
             if delay:
-                time.sleep(delay)
+                time.sleep(min(delay,max(0,report_at-time.monotonic())))
         except sqlite3.OperationalError:
             print("대기열 저장소를 확인하세요. 재시도합니다.", file=sys.stderr, flush=True)
             time.sleep(2)

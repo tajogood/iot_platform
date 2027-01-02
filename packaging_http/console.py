@@ -132,7 +132,7 @@ def status(db,cfg):
         queue.append(item)
     events=[dict(r) for r in db.execute("SELECT * FROM local_events ORDER BY rowid DESC LIMIT 100")]
     revision=cfg.get("local_revision","")
-    return dict(gid=cfg["gid"],now=now,version=get(db,"version","—"),worker=worker.get("at"),polling=worker.get("polling"),
+    return dict(gid=cfg["gid"],now=now,version=get(db,"version","—"),worker=worker.get("at"),recovery=worker.get("recovery"),polling=worker.get("polling"),
                 link=get(db,"heartbeat",{}),sync=plan.get("at"),sensors=sensors,counts=dict(counts),
                 allow_changes=cfg.get("allow_link_changes",False),
                 targets="\n".join(k+"="+v for k,items in cfg.get("approved_tcp",{}).items() for v in items),

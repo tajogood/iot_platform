@@ -64,6 +64,9 @@ def restore(db,edge):
         log(db,"service","수집기 시작 · v"+VERSION+" · 복구 센서 "+str(len(edge.plan))+"개")
         put(db,"version",VERSION)
         put(db,"heartbeat",{})
+        if edge.restarts:
+            reason={"collector":"수집 정지","sender":"전송 정지"}.get(edge.last_exit,"프로세스 종료")
+            log(db,"service",reason+" 후 재시작 · 연속 "+str(edge.restarts)+"회")
 
 
 def heartbeat(db,edge,code):
@@ -93,5 +96,9 @@ def heartbeat(db,edge,code):
 
 def worker(db,edge):
     with db:
-        put(db,"worker",dict(at=time.time(),errors=sorted(edge.errors),polling=edge.poller.stats(),
+        recovery=edge.recovery()
+        previous=get(db,"worker",{}).get("recovery",{})
+        if previous.get("isolated",0)!=recovery["isolated"]:
+            log(db,"sensor","Modbus 재시도 제한 · "+str(recovery["isolated"])+"대")
+        put(db,"worker",dict(at=time.time(),recovery=recovery,errors=sorted(edge.errors),polling=edge.poller.stats(),
                              revision=edge.config.get("local_revision","")))

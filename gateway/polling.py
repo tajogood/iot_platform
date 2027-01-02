@@ -44,11 +44,20 @@ class Poller:
     def __init__(self, edge):
         self.edge = edge
         self.limit = asyncio.Semaphore(MAX_PARALLEL)
+        self.recovered = 0
         self.tasks = {}
         self.failures = {}
         self.single = set()
         self.reads = self.merged = self.fallbacks = 0
         self.plan = self.config = None
+
+    def recovery(self):
+        # Report counts only. Physical addresses and serial paths stay local.
+        now=time.monotonic()
+        failures=self.failures.copy()
+        return dict(isolated=sum(n>=6 for n,_ in failures.values()),
+                    waiting=sum(until>now for _,until in failures.values()),
+                    restored=self.recovered)
 
     def stats(self):
         now = time.monotonic()
@@ -121,8 +130,20 @@ class Poller:
         edge = self.edge
         now = time.monotonic()
         if self.plan is not plan or self.config is not edge.config:
+            if self.config is not edge.config:
+                self.failures.clear()
+            elif self.failures:
+                # An unrelated sensor edit must not bypass a failing unit's cooldown.
+                active=set()
+                for row in plan:
+                    spec=row["edge"]
+                    if spec["driver"] in ("modbus","rtu"):
+                        try:
+                            active.add((self.connection(spec),spec.get("device",1)))
+                        except (KeyError,ValueError,TypeError):
+                            continue
+                self.failures={k:v for k,v in self.failures.items() if k in active}
             self.plan, self.config = plan, edge.config
-            self.failures.clear()
             self.single.clear()
         self.schedule_probe(plan)
         lanes = defaultdict(lambda:defaultdict(list))
@@ -205,12 +226,13 @@ class Poller:
                     if not self.current(plan,config):
                         return
                     n = min(6,self.failures.get(key,(0,0))[0]+1)
-                    self.failures[key] = (n,time.monotonic()+min(60,2**n))
+                    self.failures[key] = (n,time.monotonic()+(300 if n>=6 else 2**n))
                     words = None
                 else:
                     if not self.current(plan,config):
                         return
-                    self.failures.pop(key,None)
+                    if self.failures.pop(key,None):
+                        self.recovered += 1
                     self.merged += len(group)-1
         if not self.current(plan,config):
             return

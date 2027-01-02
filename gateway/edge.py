@@ -38,6 +38,32 @@ class Edge:
         self.poller = polling.Poller(self)
         self.probe = None
         self.link_job = None
+        self.collected_at=self.sent_at=time.monotonic()
+        self.managed=os.getenv("LARIX_MANAGED")=="1"
+        self.restarts=int(os.getenv("LARIX_RESTART_COUNT","0")) if self.managed else 0
+        self.last_exit=os.getenv("LARIX_LAST_EXIT","") if self.managed else ""
+        self.link_failures=0
+        self.reconnections=0
+
+    def recovery(self):
+        return dict(**self.poller.recovery(),managed=self.managed,
+                    restarts=self.restarts,last_exit=self.last_exit,reconnections=self.reconnections)
+
+    def stalled(self,now):
+        if now-self.collected_at>=90:
+            return 75
+        if now-self.sent_at>=180:
+            return 76
+        return None
+
+    def watch(self):
+        # Only supervised processes can safely exit for recovery.
+        while self.managed:
+            time.sleep(5)
+            code=self.stalled(time.monotonic())
+            if code:
+                os._exit(code)
+
 
     def link_result(self):
         job=self.link_job
@@ -57,11 +83,17 @@ class Edge:
 
     def health(self):
         ready=serial_available()
-        return dict(link_result=self.link_result(),catalog=link_settings.catalog(self.config),can_probe=True,probe_result=self.probe_result(),typed_modbus=True,rtu=ready,links={k:v["driver"] for k,v in self.config.get("links",{}).items()
+        return dict(recovery=self.recovery(),link_result=self.link_result(),catalog=link_settings.catalog(self.config),can_probe=True,probe_result=self.probe_result(),typed_modbus=True,rtu=ready,links={k:v["driver"] for k,v in self.config.get("links",{}).items()
                                     if ready or v["driver"]!="rtu"},integrated=True,inputs=len(self.plan),errors=len(self.errors),
                     ota=self.ota,update_error=self.update_error)
 
     def sync(self, code, reply, endpoint, agent):
+        if code==200:
+            if self.link_failures:
+                self.reconnections+=1
+            self.link_failures=0
+        else:
+            self.link_failures+=1
         if code in (401,403) or (code==200 and self.link_job and
                                   (reply.get("agent_task") or {}).get("id")!=self.link_job["id"]):
             self.link_job=None
@@ -99,7 +131,10 @@ class Edge:
                 except Exception:
                     logging.exception("Collection interrupted")
                     time.sleep(5)
+        self.collected_at=self.sent_at=time.monotonic()
         threading.Thread(target=worker,daemon=True).start()
+        if self.managed:
+            threading.Thread(target=self.watch,daemon=True).start()
 
     def address(self,spec,config=None):
         config=self.config if config is None else config
@@ -257,6 +292,7 @@ class Edge:
                     self.refresh(box.db)
                     tick=time.monotonic()+5
                 await self.cycle(box,wait=False)
+                self.collected_at=time.monotonic()
                 await asyncio.sleep(.25)
         finally:
             await self.poller.close()

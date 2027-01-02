@@ -55,7 +55,7 @@ def list_rules():
 
 @manage.put("/rules/{code}")
 def edit_rule(code:str,rule:Rule,actor=Depends(admin)):
-    if code not in TITLES or code in CUSTOM or code in SAFETY or code.startswith("ops_"):
+    if code not in TITLES or code in CUSTOM or code in SAFETY or code.startswith(("ops_","agent_")):
         raise HTTPException(422,"안전 접점은 즉시 알림으로 고정됩니다")
     if (rule.release<0 or rule.trip<=0 or
         (rule.release<=rule.trip if code=="exhibit" else rule.release>=rule.trip) or
@@ -156,7 +156,7 @@ def dispatch(db,now,send=email):
     error=sent=None
     attempts=job["attempts"]
     due=job["due"]
-    if job["stage"]!="open" or (job["code"] in (set(CUSTOM)|{"compound"}) and job["recovered_at"] is not None):
+    if job["stage"]!="open" or (job["code"] in (set(CUSTOM)|{"compound","agent_offline","agent_restart","agent_modbus"}) and job["recovered_at"] is not None):
         status="cancelled"
     elif os.getenv("ENABLE_DEMO_EMAIL")!="yes":
         status="disabled"

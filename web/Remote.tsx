@@ -3,13 +3,29 @@ import {Probe,ProbeSummary,type SensorProbe} from './Probe'
 import {version} from './agentPackages'
 import * as React from 'react'
 import {useEffect,useState} from 'react'
-type Health={catalog?:Catalog,can_probe?:boolean,typed_modbus?:boolean,rtu?:boolean,links?:Record<string,string>,integrated?:boolean,inputs?:number,errors?:number,ota?:boolean,update_error?:string,version?:string,system?:string,release?:string,arch?:string,cpu:number|null,memory:number|null,free:number,total:number,uptime:number,period:number,boot:string,can_restart:boolean,events:[number,string][]}
+type Recovery={managed:boolean,restarts:number,last_exit:string,waiting:number,isolated:number,restored:number,reconnections:number}
+type Health={recovery?:Recovery,catalog?:Catalog,can_probe?:boolean,typed_modbus?:boolean,rtu?:boolean,links?:Record<string,string>,integrated?:boolean,inputs?:number,errors?:number,ota?:boolean,update_error?:string,version?:string,system?:string,release?:string,arch?:string,cpu:number|null,memory:number|null,free:number,total:number,uptime:number,period:number,boot:string,can_restart:boolean,events:[number,string][]}
 type Job={expires?:string,diagnostic?:SensorProbe|LinkHistory,target?:string,id:string,action:string,status:string,actor:string,reason:string,period:number,previous:number,created:string,finished:string|null}
 type Data={sensors?:SensorProbe[],target?:string,report?:{health?:Health,stale:boolean,received_at:string},jobs:Job[],trial?:boolean,logs?:{kind:string,happened_at:string}[]}
 const events:Record<string,string>={started:'프로그램 시작',online:'통신 연결',offline:'통신 단절',configured:'설정 적용',settings_error:'설정 적용 오류'}
 const stages:Record<string,string>={failed:'실패',pending:'장비 확인 대기',expired:'확인 시간 초과',applied:'적용 확인',cancelled:'취소'}
 const when=(t:string|number)=>new Date(t).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'})
 const gb=(n:number)=>(n/1073741824).toFixed(1)
+const example:Recovery={managed:true,restarts:1,last_exit:'collector',waiting:2,isolated:1,restored:3,reconnections:2}
+const causes:Record<string,string>={collector:'수집 루프 정지',sender:'전송 루프 정지',exit:'프로세스 종료'}
+function RecoveryPanel({info,trial,stale}:{info:Recovery,trial?:boolean,stale?:boolean}){
+  return <div className="sensorGuide">
+    <b>자동 복구 상태{trial?' · 예시':stale?' · 마지막 보고 기준':''}</b>
+    <p>{info.managed?'수집 90초 또는 전송 180초 동안 루프가 멈추면 서비스가 재시작합니다.':'자동 재시작 미사용 · 서비스로 실행하세요.'}</p>
+    <div className="teamRoles">
+      <div>중앙 재연결<b>{info.reconnections}회</b></div>
+      <div>Modbus 재시도 대기<b>{info.waiting}대</b></div>
+      <div>Modbus 통신 복구<b>{info.restored}회</b></div>
+    </div>
+    {info.isolated>0&&<p role="alert">장기 재시도 대상 {info.isolated}대 · 6회 연속 실패 후 최소 5분 간격으로 연결을 확인합니다. 전원과 배선을 확인하세요.</p>}
+    <div className="meta">시작 직전 연속 재시작 {info.restarts}회{info.last_exit&&' · '+causes[info.last_exit]} · 통신 횟수는 이번 실행 기준</div>
+  </div>
+}
 export function Remote({gid,api}:{gid:string,api:(path:string,method?:string,body?:unknown)=>Promise<Data>}){
   const [data,set]=useState<Data>(),[error,fail]=useState(''),[note,say]=useState(''),[busy,lock]=useState(false),[tick,refresh]=useState(0)
   const path='/'+gid+'/remote'
@@ -68,6 +84,7 @@ export function Remote({gid,api}:{gid:string,api:(path:string,method?:string,bod
     {error&&<p role="alert">{error}</p>}
     {!data&&!error&&'보고 조회 중…'}
     {data?.trial&&<p>체험판은 실제 장비에 연결되지 않습니다. 등록된 장비의 작업 기록을 확인할 수 있습니다.</p>}
+    {gid!=='gw-01'&&(data?.trial||h?.recovery)&&<RecoveryPanel info={data?.trial?example:h!.recovery!} trial={data?.trial} stale={data?.report?.stale}/>}
     {gid!=='gw-01'&&(data?.trial||h?.can_probe)&&<Probe sensors={data?.sensors||[]} disabled={!!disabled} trial={data?.trial} send={probe}/>}
     {gid!=='gw-01'&&(data?.trial||h?.integrated)&&<LinkSettings key={h?.catalog?.revision} catalog={h?.catalog}
       sensors={data?.sensors||[]} trial={data?.trial} disabled={!!disabled} send={change}/>}

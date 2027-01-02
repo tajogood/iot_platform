@@ -196,3 +196,30 @@ class Polling(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls,[1,2,2,1,2,2,1,2,1,2])
         self.assertFalse(self.edge.errors)
         self.assertFalse(self.edge.poller.failures)
+
+    async def test_repeated_loss_isolates_only_one_unit(self):
+        failed=0
+        def read(spec,count,cfg):
+            nonlocal failed
+            if spec["device"]==1:
+                failed+=1
+                if failed<=6:
+                    raise TimeoutError()
+            return [1]
+        self.edge.read_words=read
+        self.plan([sensor(1),sensor(1,2)])
+        clock=time.monotonic()
+        with patch("gateway.polling.time",Mock(monotonic=lambda:clock)),patch("gateway.edge.time",Mock(monotonic=lambda:clock)):
+            for step in (0,2,4,8,16,32,299):
+                if step==299:
+                    self.plan([sensor(1),sensor(1,2),sensor(1,3)])
+                clock+=step
+                await self.cycle()
+            self.assertEqual(failed,6)
+            self.assertEqual(self.edge.recovery()["isolated"],1)
+            self.assertEqual(self.box.samples[-1]["quality"],"good")
+            clock+=1
+            await self.cycle()
+            self.assertEqual(failed,7)
+            self.assertEqual(self.edge.recovery()["isolated"],0)
+            self.assertEqual(self.edge.recovery()["restored"],1)

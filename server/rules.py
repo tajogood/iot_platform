@@ -26,6 +26,9 @@ TITLES = {
     "fire_fault": "화재수신기 고장 신호 · 법정 소방설비의 경보를 따르세요",
     "silent": "센서에서 새 값이 오지 않습니다",
     "gateway": "게이트웨이 또는 수집 경로를 확인하세요",
+    "agent_offline": "HTTP 게이트웨이 상태 보고가 중단됐습니다",
+    "agent_restart": "게이트웨이 프로그램이 반복해서 재시작됐습니다",
+    "agent_modbus": "Modbus 통신이 반복 실패해 재시도를 제한합니다",
 }
 TITLES.update({"ops_"+k:v for k,v in ops.LABELS.items()})
 SAFETY = {"fire","fire_fault","leak"}
@@ -155,7 +158,44 @@ def evaluate(db,event,spec,rules,now,thresholds=None):
             (SITE,code,pid,ts,since,insufficient))
 
 
+def agent_watchdog(db,now):
+    # One incident per gateway and cause, even when hundreds of sensors share a bus.
+    active={(r["target"],r["code"]) for r in db.execute(
+        """SELECT target,code FROM alerts WHERE site_id=%s AND recovered_at IS NULL
+           AND code IN ('agent_offline','agent_restart','agent_modbus')""",(SITE,))}
+    rows=db.execute("""SELECT g.gateway_id,g.name,g.enabled,g.timeout_s,q.received_at,
+        q.body->'remote'->>'period' AS period,q.body->'remote'->>'uptime' AS uptime,
+        q.body->'remote'->'recovery' AS recovery FROM push_gateways g
+        LEFT JOIN push_queue_status q USING(site_id,gateway_id) WHERE g.site_id=%s""",(SITE,))
+    offline=set()
+    for row in rows:
+        gid=row["gateway_id"]
+        def report(code,problem,**detail):
+            if problem!=((gid,code) in active):
+                signal(db,code,gid,problem,now,dict(name=row["name"],**detail))
+        if not row["enabled"] or not row["period"]:
+            for code in ("agent_offline","agent_restart","agent_modbus"):
+                report(code,False,reason="수신 중지 또는 에이전트 보고 대상 해제")
+            continue
+        age=(now-row["received_at"]).total_seconds()
+        timeout=max(row["timeout_s"],2*int(row["period"])+5)
+        report("agent_offline",age>=timeout,silence_s=int(age),timeout_s=timeout)
+        if age>=timeout:
+            offline.add(gid)
+            continue  # Old reports cannot prove a recovery.
+        recovery=row["recovery"]
+        if recovery:
+            report("agent_modbus",recovery["isolated"]>0,isolated=recovery["isolated"])
+            report("agent_restart",recovery["restarts"]>=3 and int(row["uptime"])<600,
+                   restarts=recovery["restarts"],last_exit=recovery["last_exit"])
+        else:
+            for code in ("agent_modbus","agent_restart"):
+                report(code,False,reason="자동 복구 상태 보고 대상 해제")
+    return offline
+
+
 def watchdog(db,now,rules,points):
+    unavailable=agent_watchdog(db,now)
     latest=db.execute("SELECT max(received_at) t FROM gateway_status WHERE site_id=%s AND gateway_id=%s",
                       (SITE,GATEWAY)).fetchone()["t"]
     operating=[p for p in points if p["state"]=="operating"]
@@ -196,6 +236,9 @@ def watchdog(db,now,rules,points):
         signal(db,"gateway",GATEWAY,offline,now,{"silence_s":age,"all_inputs_quiet":common})
     for p,period,silence,valid in checks:
         pid=p["point_id"]
+        if p["source"]=="push" and p["spec"].get("gateway_id") in unavailable:
+            # Keep existing sensor incidents open until an actual reading arrives.
+            continue
         if offline and p["source"]!="push":
             signal(db,"silent",pid,False,now,{"reason":"게이트웨이 단절로 통합"})
         elif silence>=period*rules["silent"]["trip"]:

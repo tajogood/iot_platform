@@ -32,6 +32,7 @@ def run(folder):
             raise RuntimeError("empty test database required")
         for name in ("device_profiles","profile_devices","points","point_configs","rule_progress","console_users","push_gateways","push_queue_status","agent_jobs","gateway_status","device_history"):
             db.execute(re.search(r"CREATE TABLE IF NOT EXISTS "+name+r"\s*\(.*?\);",sql,re.S).group())
+        db.execute(sql[sql.index("CREATE TABLE IF NOT EXISTS alerts ("):sql.index("ALTER TABLE point_configs ADD COLUMN IF NOT EXISTS maintenance_until")])
         db.execute(sql[sql.index("CREATE TABLE IF NOT EXISTS fleet_groups"):])
         db.execute("CREATE TABLE tenant_points(site_id text,point_id text,customer_id int)")
         db.execute("ALTER TABLE agent_jobs ADD COLUMN IF NOT EXISTS target text")
@@ -381,6 +382,35 @@ def run(folder):
     assert state()=='applied' and client.publish.call_count==1
     receiver.db.close()
     print("MQTT status/config exchange passed")
+    from server.rules import agent_watchdog
+    from server.alerts import dispatch
+    from datetime import datetime, timezone, timedelta
+    agent=Agent(folder,"gw-02")
+    agent.edge=Edge(Path(folder),"gw-02",{})
+    agent.edge.restarts=3
+    agent.edge.poller.failures[("bus",1)]=(6,time.monotonic()+300)
+    heartbeat()
+    now=datetime.now(timezone.utc)
+    with connect() as db:
+        agent_watchdog(db,now)
+        agent_watchdog(db,now)
+        rows=db.execute("SELECT code FROM alerts WHERE target='gw-02'").fetchall()
+        assert sorted(r["code"] for r in rows)==["agent_modbus","agent_restart"]
+        db.execute("UPDATE push_queue_status SET received_at=received_at-interval '200 seconds' WHERE gateway_id='gw-02'")
+        assert "gw-02" in agent_watchdog(db,now)
+        assert len(db.execute("SELECT 1 FROM alerts WHERE recovered_at IS NULL").fetchall())==3
+    agent.edge.restarts=0
+    agent.edge.poller.failures.clear()
+    heartbeat()
+    with connect() as db:
+        agent_watchdog(db,datetime.now(timezone.utc))
+        assert not db.execute("SELECT 1 FROM alerts WHERE recovered_at IS NULL").fetchone()
+        send=Mock()
+        while dispatch(db,now+timedelta(hours=1),send):
+            pass
+        assert not send.called
+        assert len(db.execute("SELECT 1 FROM notification_jobs WHERE status='cancelled'").fetchall())==6
+    print("Gateway outage, restart and Modbus alert deduplication, recovery and notification cancellation passed")
 
 
 if __name__=='__main__':

@@ -29,6 +29,10 @@ def supervise():
         run_locked(lock)
 
 
+def restart_delay(count):
+    return (10,30,60,120,300)[min(count,5)-1]
+
+
 def run_locked(lock):
     lock.seek(0)
     if os.name=="nt":
@@ -38,11 +42,15 @@ def run_locked(lock):
         import fcntl
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     error=""
+    failures=0
+    last_exit=""
     while True:
         current=load(ACTIVE)["version"]
         candidate=load(PENDING) if PENDING.exists() else None
         version=candidate["target"] if candidate else current
-        env=dict(os.environ,LARIX_MANAGED="1",LARIX_UPDATE_ERROR=error)
+        env=dict(os.environ,LARIX_MANAGED="1",LARIX_UPDATE_ERROR=error,
+                 LARIX_RESTART_COUNT=str(failures),LARIX_LAST_EXIT=last_exit)
+        started=time.monotonic()
         if candidate:
             READY.unlink(missing_ok=True)
             env["LARIX_CANDIDATE"]=candidate["id"]
@@ -68,8 +76,13 @@ def run_locked(lock):
                     PENDING.unlink()
                     error="신규 버전 연결 실패 · 이전 버전 복귀"
                     continue
-            if process.wait()!=42:
-                time.sleep(10)
+            status=process.wait()
+            if status!=42:
+                if time.monotonic()-started>=600:
+                    failures=0
+                failures=min(5,failures+1)
+                last_exit={75:"collector",76:"sender"}.get(status,"exit")
+                time.sleep(restart_delay(failures))
         finally:
             if process.poll() is None:
                 process.terminate()
