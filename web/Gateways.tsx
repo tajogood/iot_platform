@@ -18,7 +18,7 @@ type Gateway = {queue?:Delivery,name:string,gateway_id:string,location:string,en
 const date=(t:string|null)=>t?new Date(t).toLocaleString('ko-KR'):'—'
 const states:Record<string,string>={registered:'등록',testing:'시험 중',operating:'운영',maintenance:'점검',disabled:'중지'}
 const base='/api/v1/manage/gateways'
-type Delivery={pending:number,retrying?:number,held?:number,recovered?:number,oldest_s?:number,last_ack?:string|null,reported_at:string,stale:boolean}
+type Delivery={watches?:number|null,fast_count?:number,pending:number,retrying?:number,held?:number,recovered?:number,oldest_s?:number,last_ack?:string|null,reported_at:string,stale:boolean}
 function DeliverySummary({gateway:g,trial=false}:{gateway:Gateway,trial?:boolean}){
   const q=g.queue
   const operating=g.points.filter(p=>p.state==='operating')
@@ -32,7 +32,9 @@ function DeliverySummary({gateway:g,trial=false}:{gateway:Gateway,trial?:boolean
     <div>운영 센서의 최근 측정 시각을 기준으로 수집 주기 3배와 15초 중 긴 시간을 초과하면 지연으로 표시합니다.</div>
     {missing.length>0&&<div>미수신/지연 · {missing.map(p=>p.name).join(', ')}</div>}
     {invalid.length>0&&<div>품질 이상 · {invalid.map(p=>p.name).join(', ')}</div>}
+    {trial&&g.protocol!=='MQTT'&&<div>오프라인 운영 예시 · 중앙 통신 단절 중 온도가 30°C 이상이면 60초 주기를 10초로 줄이고, 27°C 이하가 되면 원래 주기로 복귀합니다. 현장 콘솔에서 설정할 수 있습니다.</div>}
     {q?<><div>대기열 보고 {date(q.reported_at)} {q.stale&&' · 보고가 오래되어 현재 상태와 다를 수 있습니다.'}</div>
+      {q.watches!=null&&<div>현장 오프라인 규칙 {q.watches}개 · 보고 직전 집중 수집 {q.fast_count??0}개 · 현장 콘솔에서 설정</div>}
       <div>재시도 대기 {q.retrying??'—'}건 · 보류 {q.held??'—'}건 · 재시도 성공 누계 {q.recovered??'—'}건</div>
       <div>최장 대기 {q.oldest_s??'—'}초 · 마지막 저장 확인 {date(q.last_ack??null)}</div>
       {!!q.held&&<div>장비의 전송 프로그램에서 보류 ID와 오류 코드를 확인하세요. 원본은 장비에 남아 있습니다.</div>}

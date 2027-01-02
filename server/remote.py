@@ -81,6 +81,8 @@ class UaCatalog(Strict):
 
 
 class Health(Strict):
+    watches: int | None = Field(default=None,ge=0,le=64)
+    fast_count: int = Field(default=0,ge=0,le=64)
     ua: UaCatalog | None = None
     ha_peer: str = Field(default="",pattern=r"^([a-z][a-z0-9_-]{1,47})?$")
     ha_tcp: list[LinkID] = Field(default_factory=list,max_length=65)

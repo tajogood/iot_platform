@@ -46,6 +46,9 @@ class Edge:
         self.managed=os.getenv("LARIX_MANAGED")=="1"
         self.restarts=int(os.getenv("LARIX_RESTART_COUNT","0")) if self.managed else 0
         self.last_exit=os.getenv("LARIX_LAST_EXIT","") if self.managed else ""
+        self.fast={}
+        self.watch_count=0
+        self.offline_since=None
         self.link_failures=0
         self.reconnections=0
 
@@ -91,11 +94,21 @@ class Edge:
         tcp=[k for k,v in self.config.get("links",{}).items() if v["driver"]=="modbus"]
         if self.config.get("modbus"):
             tcp.append("")
-        return dict(ua=self.ua.report,ha_peer=peer,ha_tcp=tcp if peer and time.monotonic()-self.collected_at<20 else [],recovery=self.recovery(),link_result=self.link_result(),catalog=link_settings.catalog(self.config),can_probe=True,probe_result=self.probe_result(),typed_modbus=True,rtu=ready,links={k:v["driver"] for k,v in self.config.get("links",{}).items()
+        return dict(watches=self.watch_count,fast_count=len(self.fast),ua=self.ua.report,ha_peer=peer,ha_tcp=tcp if peer and time.monotonic()-self.collected_at<20 else [],recovery=self.recovery(),link_result=self.link_result(),catalog=link_settings.catalog(self.config),can_probe=True,probe_result=self.probe_result(),typed_modbus=True,rtu=ready,links={k:v["driver"] for k,v in self.config.get("links",{}).items()
                                     if ready or v["driver"]!="rtu"},integrated=True,inputs=len(self.plan),errors=len(self.errors),
                     ota=self.ota,update_error=self.update_error)
 
+    def period(self,row):
+        entry=self.fast.get(row["point_id"])
+        if entry and self.offline_since and not self.ha_role and not self.config.get("ha_peer"):
+            return min(row["seconds"],entry[0])
+        return row["seconds"]
+
     def sync(self, code, reply, endpoint, agent):
+        if code==0 or code>=500:
+            self.offline_since=self.offline_since or time.time()
+        else:
+            self.offline_since=None
         if code==200:
             if self.link_failures:
                 self.reconnections+=1

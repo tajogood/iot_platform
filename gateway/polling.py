@@ -197,7 +197,7 @@ class Poller:
                     ts=utc()
                     box.add_individual([edge.reading(r,values.get(r["edge"]["ua_tag"]),ts) for r in rows])
                     for row in rows:
-                        edge.due[row["point_id"]]=time.monotonic()+row["seconds"]
+                        edge.due[row["point_id"]]=time.monotonic()+edge.period(row)
                 continue
             if lane[0]=="bacnet":
                 for row in rows:
@@ -208,7 +208,7 @@ class Poller:
                     except Exception:
                         raw = None
                     if self.current(plan,config):
-                        edge.due[row["point_id"]] = time.monotonic()+row["seconds"]
+                        edge.due[row["point_id"]] = time.monotonic()+edge.period(row)
                         edge.save(box,row,raw,utc())
                 continue
             key = (lane,unit)
@@ -218,7 +218,7 @@ class Poller:
                 if self.failures.get(key,(0,0))[1] > time.monotonic():
                     for row in group:
                         edge.save(box,row,None,utc())
-                        edge.due[row["point_id"]] = time.monotonic()+row["seconds"]
+                        edge.due[row["point_id"]] = time.monotonic()+edge.period(row)
                     continue
                 await self.read(box,plan,config,key,fc,group,count)
 
@@ -284,5 +284,5 @@ class Poller:
                 # An exception response must not cause a tight retry loop.
                 self.failures[key]=(6,finished+300)
             for row in group:
-                period=row["seconds"]
+                period=self.edge.period(row)
                 self.edge.due[row["point_id"]]=finished+(min(period,300) if key in self.failures else period)

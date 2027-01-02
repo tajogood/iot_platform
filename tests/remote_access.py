@@ -483,6 +483,32 @@ def commission_flow(c,headers,folder):
     points={p["point_id"]:p for p in c.get(url,headers=headers).json()["points"]}
     assert points["qa.lab.line.power"]["recent"] and points["qa.lab.line.power"]["value"]==0
     assert points["qa.lab.line.air"]["quality"]=="comm_error"
+    from gateway.http_sender import replay_due
+    from gateway.outbox import Outbox
+    box=Outbox(folder/"replay.db","gw-02")
+    try:
+        ids=[box.add([dict(point_id="qa.lab.line.rtu",value=n,quality="good",ts=utc())]) for n in range(3)]
+        class Platform:
+            def post(self,path,raw):
+                assert path=="replay"
+                payload=json.loads(raw)
+                assert c.post("/api/v1/gateways/gw-02/replay",json=payload).status_code==401
+                return 200,send(path,payload)
+        platform=Platform()
+        platform_real=platform.post
+        with patch.object(platform,"post",side_effect=lambda path,raw:(platform_real(path,raw) and (0,None))):
+            assert replay_due(box,platform)==2
+        assert box.count()==3
+        assert replay_due(box,platform)==0 and box.count()==0
+        with connect() as db:
+            assert db.execute("SELECT count(*) AS n FROM readings WHERE point_id='qa.lab.line.rtu'").fetchone()["n"]==3
+        for i in range(2):
+            box.add([dict(point_id="qa.lab.line.rtu",value=i,quality="good",ts=utc() if i else "2020-01-01T00:00:00Z")])
+        assert replay_due(box,platform)==0 and box.stats()["held"]==1 and box.count()==1
+        print("Replay lost ACK, duplicate protection, per-message hold and authentication passed")
+    finally:
+        box.db.close()
+
     with connect() as db:
         db.execute("UPDATE push_queue_status SET received_at=received_at-interval '200 seconds'")
     register("late",409,driver="modbus",link="meter",channel=90)

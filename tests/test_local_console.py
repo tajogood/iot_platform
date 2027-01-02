@@ -63,6 +63,70 @@ class Offline(unittest.TestCase):
         self.edge.sync(403,None,None,None)
         self.assertFalse(self.start(self.cfg).plan)
 
+    def test_offline_watch_hysteresis_and_reconnect(self):
+        row=dict(self.rows[0],operating=True,revision=4,unit="degC")
+        self.edge.sync(200,dict(inputs=[row]),None,None)
+        pid=row["point_id"]
+        body=dict(point=pid,revision=4,local="",low=27,high=30,seconds=5)
+        for change in (dict(seconds=4),dict(seconds=30),dict(low=31),dict(revision=5)):
+            with self.assertRaises(ValueError):
+                console.request("/watch",dict(body,**change))
+        console.request("/watch",body)
+        def sample(value):
+            self.box.add([dict(point_id=pid,ts=utc(),value=value,quality="good" if value!=None else "comm_error")])
+            local.worker(self.db,self.edge)
+            return self.edge.period(row)
+        self.assertEqual(sample(32),30)
+        self.edge.sync(0,None,None,None)
+        local.worker(self.db,self.edge)
+        self.assertEqual(self.edge.period(row),30)
+        self.assertEqual(sample(30),5)
+        self.assertEqual(self.status()["watch_states"][pid],"active")
+        self.assertEqual(sample(28),5)
+        self.assertEqual(sample(27),30)
+        self.assertEqual(sample(32),5)
+        self.assertEqual(sample(None),30)
+        self.assertEqual(sample(31),5)
+        self.edge.sync(200,dict(inputs=[row]),None,None)
+        self.assertEqual(self.edge.period(row),30)
+        self.edge=self.start(self.cfg)
+        self.edge.sync(503,None,None,None)
+        self.assertEqual(sample(31),5)
+        self.edge.sync(200,dict(inputs=[dict(row,revision=5)]),None,None)
+        self.edge.sync(0,None,None,None)
+        self.assertEqual(sample(31),30)
+        self.assertEqual(self.status()["watch_states"][pid],"blocked")
+        self.assertEqual(console.request("/watch",dict(point=pid,remove=True))["watches"],{})
+
+    def test_offline_fast_polling_expiry_and_ha(self):
+        row=dict(self.rows[0],operating=True,revision=4,unit="degC",
+                 edge=dict(driver="modbus",device=1,channel=1,multiplier=1))
+        self.edge.sync(200,dict(inputs=[row]),None,None)
+        pid=row["point_id"]
+        body=dict(point=pid,revision=4,local="",low=27,high=30,seconds=5)
+        console.request("/watch",body)
+        self.edge.sync(0,None,None,None)
+        with patch.object(self.edge,"read_words",return_value=[31]):
+            asyncio.run(self.edge.cycle(self.box))
+            local.worker(self.db,self.edge)
+            self.assertLessEqual(self.edge.due[pid]-time.monotonic(),5)
+            self.edge.due.clear()
+            asyncio.run(self.edge.cycle(self.box))
+            self.assertLessEqual(self.edge.due[pid]-time.monotonic(),5)
+        with patch("gateway.local.time.time",return_value=time.time()+20):
+            for _ in range(2):
+                local.worker(self.db,self.edge)
+                self.assertEqual(self.edge.period(row),30)
+        self.edge.config["ha_peer"]="gw-03"
+        local.worker(self.db,self.edge)
+        self.assertEqual(self.status()["watch_states"][pid],"blocked")
+        with self.assertRaises(ValueError):
+            local.configure_watch(self.db,self.edge.config,body)
+        self.edge.config.pop("ha_peer")
+        self.edge.deadline=0
+        local.worker(self.db,self.edge)
+        self.assertEqual(self.edge.period(row),30)
+
     def test_last_value_and_retry(self):
         self.edge.save(self.box,dict(self.rows[0],edge=dict(multiplier=.1)),200,utc())
         mid,body,_=self.box.next_due()

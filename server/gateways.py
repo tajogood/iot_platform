@@ -71,6 +71,8 @@ def listing():
             if "pending" in body and report["gateway_id"] in by_id:
                 by_id[report["gateway_id"]]["queue"]={
                     **{k:body[k] for k in QueueReport.model_fields if k in body and k!="remote"},
+                    "watches":(body.get("remote") or {}).get("watches"),
+                    "fast_count":(body.get("remote") or {}).get("fast_count",0),
                     "reported_at":report["received_at"],
                     "stale":datetime.now(timezone.utc)-report["received_at"]>timedelta(seconds=125)}
         for row in rows:
@@ -167,12 +169,13 @@ def heartbeat(gid:str, x_gateway_key:str=Header(default=""), report:QueueReport|
                 SET body=excluded.body,received_at=clock_timestamp()""",
                 (SITE,gid,Jsonb(report.model_dump(mode="json",exclude={"remote":{"probe_result","link_result"}}))))
             if report.remote:
-                result={"ok":True,"agent_task":exchange(db,gid,report.remote)}
+                result={"ok":True,"replay":True,"agent_task":exchange(db,gid,report.remote)}
                 lease=ha.grant(db,gid,report.remote)
                 if lease is not None:
                     result.update(lease)
                 elif report.remote.integrated:
-                    result["inputs"]=db.execute("""SELECT point_id, spec->'edge' AS edge,
+                    result["inputs"]=db.execute("""SELECT point_id, spec->'edge' AS edge,revision,
+                        state='operating' AS operating,spec->>'unit' AS unit,
                         (spec->>'interval_s')::integer AS seconds FROM points
                         WHERE site_id=%s AND source='push' AND spec->>'gateway_id'=%s
                         AND jsonb_typeof(spec->'edge')='object' AND state IN ('testing','operating')
@@ -193,31 +196,59 @@ def ingest(gid:str,batch:Batch,x_gateway_key:str=Header(default="")):
     batch.gateway_id=gid
     with connect() as db:
         authenticate(db,gid,x_gateway_key)
-        logical,leased,needs_confirmation=ha.source(db,gid,batch.generation)
-        ids = {r.point_id for r in batch.readings}
-        allowed = db.execute("""SELECT point_id,spec->'edge'->>'driver' AS driver FROM points WHERE site_id=%s AND source='push'
-            AND spec->>'gateway_id'=%s AND state IN ('testing','operating','maintenance')
-            AND point_id=ANY(%s) ORDER BY point_id FOR SHARE""",(SITE,logical,list(ids))).fetchall()
-        if leased is True and any(r["driver"]!="modbus" for r in allowed):
-            raise HTTPException(409,"이중화는 Modbus TCP 센서만 지원합니다")
-        if leased is False and any(r["driver"] for r in allowed):
-            raise HTTPException(409,"현재 수집 권한이 필요합니다")
-        if len(allowed)!=len(ids):
-            from server.discovery import observe_gateway
-            known = db.execute("SELECT point_id FROM points WHERE site_id=%s AND point_id=ANY(%s)",
-                               (SITE,list(ids))).fetchall()
-            observe_gateway(gid,batch.readings,ids-{r["point_id"] for r in known})
-            raise HTTPException(403,"연결 센서와 시험 또는 운영 상태를 확인하세요")
-        now=datetime.now(timezone.utc)
-        if any(not now-timedelta(days=7)<=r.ts<=now+timedelta(seconds=5) for r in batch.readings):
-            raise HTTPException(422,"측정 시각 범위 오류")
-        try:
-            mid=store_message(db,batch,batch.model_dump_json(exclude={"generation"} if batch.generation is None else set()).encode())
-            if needs_confirmation:
-                ha.confirm_sample(db,logical,batch)
-        except ValueError as exc:
-            raise HTTPException(409,str(exc))
+        mid=store_batch(db,gid,batch)
     return {"message_id":mid}
+
+
+def store_batch(db,gid,batch):
+    logical,leased,needs_confirmation=ha.source(db,gid,batch.generation)
+    ids = {r.point_id for r in batch.readings}
+    allowed = db.execute("""SELECT point_id,spec->'edge'->>'driver' AS driver FROM points WHERE site_id=%s AND source='push'
+        AND spec->>'gateway_id'=%s AND state IN ('testing','operating','maintenance')
+        AND point_id=ANY(%s) ORDER BY point_id FOR SHARE""",(SITE,logical,list(ids))).fetchall()
+    if leased is True and any(r["driver"]!="modbus" for r in allowed):
+        raise HTTPException(409,"이중화는 Modbus TCP 센서만 지원합니다")
+    if leased is False and any(r["driver"] for r in allowed):
+        raise HTTPException(409,"현재 수집 권한이 필요합니다")
+    if len(allowed)!=len(ids):
+        from server.discovery import observe_gateway
+        known = db.execute("SELECT point_id FROM points WHERE site_id=%s AND point_id=ANY(%s)",
+                           (SITE,list(ids))).fetchall()
+        observe_gateway(gid,batch.readings,ids-{r["point_id"] for r in known})
+        raise HTTPException(403,"연결 센서와 시험 또는 운영 상태를 확인하세요")
+    now=datetime.now(timezone.utc)
+    if any(not now-timedelta(days=7)<=r.ts<=now+timedelta(seconds=5) for r in batch.readings):
+        raise HTTPException(422,"측정 시각 범위 오류")
+    try:
+        mid=store_message(db,batch,batch.model_dump_json(exclude={"generation"} if batch.generation is None else set()).encode())
+        if needs_confirmation:
+            ha.confirm_sample(db,logical,batch)
+    except ValueError as exc:
+        raise HTTPException(409,str(exc))
+    return mid
+
+
+class Replay(Strict):
+    messages: list[Batch] = Field(min_length=2,max_length=20)
+
+
+@inbound.post("/{gid}/replay")
+def replay(gid:str,body:Replay,x_gateway_key:str=Header(default="")):
+    if (any(len(b.readings)!=1 or b.generation or b.gateway_id!=gid for b in body.messages)
+            or len({b.message_id for b in body.messages})!=len(body.messages)):
+        raise HTTPException(422,"일반 단일 측정 메시지만 묶을 수 있습니다")
+    results={}
+    with connect() as db:
+        authenticate(db,gid,x_gateway_key)
+        for batch in body.messages:
+            try:
+                with db.transaction():
+                    store_batch(db,gid,batch)
+                status=200
+            except HTTPException as exc:
+                status=exc.status_code
+            results[str(batch.message_id)]=status
+    return {"results":results}
 
 
 @inbound.post("/{gid}/release")

@@ -87,7 +87,7 @@ def heartbeat(db,edge,code):
                 if name!=key:
                     put(db,name,{})
             paired=bool(edge.ha_role or edge.config.get("ha_peer"))
-            put(db,key,dict(at=0 if paired else now,owner=identity(edge.config),rows=edge.plan,ha=paired))
+            put(db,key,dict(at=0 if paired else min(now,now+edge.deadline-time.monotonic()-86400),owner=identity(edge.config),rows=edge.plan,ha=paired))
             if old.get("role","")!=edge.ha_role:
                 log(db,"service","이중화 역할 · "+(edge.ha_role or "해제"))
         elif code in (401,403):
@@ -99,6 +99,7 @@ def heartbeat(db,edge,code):
 
 def worker(db,edge):
     with db:
+        evaluate_watches(db,edge)
         recovery=edge.recovery()
         previous=get(db,"worker",{}).get("recovery",{})
         if previous.get("isolated",0)!=recovery["isolated"]:
@@ -106,3 +107,76 @@ def worker(db,edge):
         put(db,"worker",dict(at=time.time(),recovery=recovery,
                              ua=dict(state=edge.ua.report["state"],count=len(edge.ua.report["tags"])),errors=sorted(edge.errors),polling=edge.poller.stats(),
                              revision=edge.config.get("local_revision","")))
+
+
+def eligible(row):
+    return (row.get("operating") and row.get("revision") and row["seconds"]>5
+            and row["edge"]["driver"] in ("modbus","rtu","bacnet","opcua"))
+
+
+def configure_watch(db,cfg,body):
+    import math
+    pid=body["point"]
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        rules=get(db,"watches",{})
+        if body.get("remove"):
+            rules.pop(pid,None)
+        else:
+            plan=cached_plan(db)
+            row=next((r for r in plan.get("rows",[]) if r["point_id"]==pid),None)
+            low,high,seconds=float(body["low"]),float(body["high"]),body["seconds"]
+            if (not row or not eligible(row) or cfg.get("ha_peer") or plan.get("ha")
+                or not 0<=time.time()-plan.get("at",0)<86400
+                or plan.get("owner")!=identity(cfg) or body["revision"]!=row["revision"]
+                or body["local"]!=cfg.get("local_revision","")
+                or not math.isfinite(low) or not math.isfinite(high) or low>=high
+                or type(seconds)!=int or not 5<=seconds<row["seconds"] or len(rules)>=64 and pid not in rules):
+                raise ValueError()
+            rules[pid]=dict(low=low,high=high,seconds=seconds,revision=row["revision"],
+                            local=body["local"],owner=identity(cfg),created=time.time())
+        put(db,"watches",rules)
+        log(db,"watch",pid+(" · 규칙 삭제" if body.get("remove") else " · 규칙 저장"))
+
+
+def evaluate_watches(db,edge):
+    from datetime import datetime
+    rules=get(db,"watches",{})
+    now,mono=time.time(),time.monotonic()
+    rows={r["point_id"]:r for r in edge.plan} if rules else {}
+    fast={}
+    states={}
+    for pid,rule in rules.items():
+        row=rows.get(pid)
+        if (not row or not eligible(row) or row["revision"]!=rule["revision"]
+                or rule["owner"]!=identity(edge.config) or rule["local"]!=edge.config.get("local_revision","")
+                or edge.ha_role or edge.config.get("ha_peer") or mono>=edge.deadline):
+            states[pid]="blocked"
+            continue
+        if not edge.offline_since:
+            states[pid]="standby"
+            continue
+        sample=db.execute("SELECT ts,value,quality FROM local_last WHERE point=?",(pid,)).fetchone()
+        states[pid]="waiting"
+        if not sample or sample[2]!="good" or sample[1] is None:
+            continue
+        try:
+            ts=datetime.fromisoformat(sample[0].replace("Z","+00:00")).timestamp()
+        except (ValueError,TypeError,OverflowError,OSError):
+            continue
+        active=edge.fast.get(pid)==(rule["seconds"],rule["created"])
+        period=rule["seconds"]
+        if ts<max(edge.offline_since,rule["created"]) or not 0<=now-ts<=max(15,period*2):
+            continue
+        if sample[1]>=rule["high"] or (active and sample[1]>rule["low"]):
+            fast[pid]=(rule["seconds"],rule["created"])
+            states[pid]="active"
+            if not active:
+                edge.due[pid]=min(edge.due.get(pid,mono),mono+max(0,period-(now-ts)))
+        else:
+            states[pid]="normal"
+    for pid in edge.fast.keys() ^ fast.keys():
+        log(db,"watch",pid+(" · 고속 수집 시작" if pid in fast else " · 고속 수집 해제"))
+    edge.fast=fast
+    edge.watch_count=len(rules)
+    put(db,"watch_states",states)

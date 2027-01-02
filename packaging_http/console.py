@@ -11,7 +11,7 @@ import sys
 import time
 import webbrowser
 
-from gateway.local import cached_plan, get, log, put
+from gateway.local import configure_watch, eligible, cached_plan, get, log, put
 from gateway.upgrade import write
 from gateway.transfer import backup, inspect_backup, settings, validate
 
@@ -82,7 +82,7 @@ def status(db,cfg):
     last={r["point"]:dict(r) for r in db.execute("SELECT * FROM local_last")}
     for r in plan.get("rows",[]):
         pid=r["point_id"]
-        sensors.append(dict(id=pid,data_type=r["edge"].get("data_type","uint16"),
+        sensors.append(dict(id=pid,eligible=bool(eligible(r)),revision=r.get("revision"),unit=r.get("unit"),data_type=r["edge"].get("data_type","uint16"),
                             byte_order=r["edge"].get("byte_order","big"),device=r["edge"].get("device",1),channel=r["edge"].get("channel"),function=r["edge"].get("function",4),link=r["edge"].get("link",""),driver=r["edge"]["driver"],seconds=r["seconds"],
                             error=pid in worker.get("errors",[]),last=last.get(pid)))
     counts=db.execute("""SELECT count(*) AS total,count(CASE WHEN due IS NULL THEN 1 END) AS held,
@@ -96,7 +96,8 @@ def status(db,cfg):
         queue.append(item)
     events=[dict(r) for r in db.execute("SELECT * FROM local_events ORDER BY rowid DESC LIMIT 100")]
     revision=cfg.get("local_revision","")
-    return dict(gid=cfg["gid"],ua=worker.get("ua"),ua_url=cfg.get("ua_url",""),ha_peer=cfg.get("ha_peer",""),now=now,version=get(db,"version","—"),worker=worker.get("at"),recovery=worker.get("recovery"),polling=worker.get("polling"),
+    watches={k:{f:v[f] for f in ("low","high","seconds")} for k,v in get(db,"watches",{}).items()}
+    return dict(watches=watches,watch_states=get(db,"watch_states",{}),gid=cfg["gid"],ua=worker.get("ua"),ua_url=cfg.get("ua_url",""),ha_peer=cfg.get("ha_peer",""),now=now,version=get(db,"version","—"),worker=worker.get("at"),recovery=worker.get("recovery"),polling=worker.get("polling"),
                 link=get(db,"heartbeat",{}),sync=plan.get("at"),sensors=sensors,counts=dict(counts),
                 allow_changes=cfg.get("allow_link_changes",False),
                 targets="\n".join(k+"="+v for k,items in cfg.get("approved_tcp",{}).items() for v in items),
@@ -122,6 +123,8 @@ def request(action,body):
         if action=="/settings":
             change(db,cfg,body)
             cfg=profile()
+        elif action=="/watch":
+            configure_watch(db,cfg,body)
         elif action=="/retry":
             retry(db,body["id"])
         return status(db,cfg)
@@ -152,7 +155,7 @@ class Console(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if (self.headers.get("Host")!=self.server.host or self.headers.get("Origin")!="http://"+self.server.host
-                or self.path not in ("/status","/retry","/settings","/backup","/preview")
+                or self.path not in ("/status","/watch","/retry","/settings","/backup","/preview")
                 or not secrets.compare_digest(self.headers.get("X-Session","").encode(),self.server.token.encode())):
             return self.reply(403,dict(error="세션이 유효하지 않습니다. 현장 콘솔을 다시 여세요."))
         try:

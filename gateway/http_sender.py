@@ -64,6 +64,41 @@ def send_one(box, endpoint):
     return 2
 
 
+def replay_due(box,endpoint):
+    """Keep original message IDs. Fall back to the existing single-message path."""
+    rows=box.db.execute("""SELECT id,body,attempts FROM pending
+        WHERE due<=? ORDER BY due,rowid LIMIT 20""",(time.time(),)).fetchall()
+    if len(rows)<2:
+        return send_one(box,endpoint)
+    messages=[]
+    for mid,body,_ in rows:
+        msg=json.loads(body)
+        if msg.get("generation") or len(msg["readings"])!=1 or msg["message_id"]!=mid:
+            break
+        messages.append(msg)
+    if len(messages)<2:
+        return send_one(box,endpoint)
+    code,reply=endpoint.post("replay",json.dumps(dict(messages=messages)))
+    if code in (404,405,413,422):
+        return send_one(box,endpoint)
+    if code!=200:
+        return 30 if code in (401,403,429) else 2
+    results=reply.get("results")
+    if not isinstance(results,dict):
+        return 2
+    delay=0
+    for mid,_,attempts in rows[:len(messages)]:
+        status=results.get(mid)
+        if status==200:
+            box.confirmed(mid)
+        elif status in (409,422):
+            box.failed(mid,attempts,"http_"+str(status),True)
+        else:
+            box.failed(mid,attempts,"http_403" if status==403 else "ack_mismatch")
+            delay=2
+    return delay
+
+
 def retry_after(code,failures):
     if code in (401,403,422,429):
         return 60
@@ -75,6 +110,7 @@ def run(box, endpoint, agent, interactive=False):
     reported_result = None
     failures = missed = 0
     blocked=False
+    replay=False
     while True:
         try:
             if agent.edge:
@@ -85,6 +121,7 @@ def run(box, endpoint, agent, interactive=False):
                 if agent.edge:
                     agent.edge.request_at=time.monotonic()
                 code, reply = endpoint.post("heartbeat", json.dumps(dict(**box.stats(), remote=agent.status())))
+                replay=bool(code==200 and reply.get("replay") and not reply.get("ha") and agent.edge)
                 if interactive:
                     if code != 200:
                         raise ValueError({401:"장비 ID와 키를 확인하세요.",403:"수신 중지 또는 접근 제한입니다.",
@@ -105,7 +142,7 @@ def run(box, endpoint, agent, interactive=False):
             if blocked:
                 time.sleep(max(0,report_at-time.monotonic()))
                 continue
-            delay = send_one(box, endpoint)
+            delay = replay_due(box,endpoint) if replay else send_one(box, endpoint)
             if delay >= 2:
                 failures = min(5, failures+1)
                 delay = max(delay, min(60, 2**failures))
