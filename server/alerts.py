@@ -156,7 +156,7 @@ def dispatch(db,now,send=email):
     error=sent=None
     attempts=job["attempts"]
     due=job["due"]
-    if job["stage"]!="open" or (job["code"] in (set(CUSTOM)|{"compound","agent_offline","agent_restart","agent_modbus"}) and job["recovered_at"] is not None):
+    if job["stage"]!="open" or (job["code"] in (set(CUSTOM)|{"compound","agent_offline","agent_restart","agent_modbus","agent_ha"}) and job["recovered_at"] is not None):
         status="cancelled"
     elif os.getenv("ENABLE_DEMO_EMAIL")!="yes":
         status="disabled"

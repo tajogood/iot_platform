@@ -26,6 +26,7 @@ TITLES = {
     "fire_fault": "화재수신기 고장 신호 · 법정 소방설비의 경보를 따르세요",
     "silent": "센서에서 새 값이 오지 않습니다",
     "gateway": "게이트웨이 또는 수집 경로를 확인하세요",
+    "agent_ha": "이중화 인계 대상의 설정과 상태 보고를 확인하세요",
     "agent_offline": "HTTP 게이트웨이 상태 보고가 중단됐습니다",
     "agent_restart": "게이트웨이 프로그램이 반복해서 재시작됐습니다",
     "agent_modbus": "Modbus 통신이 반복 실패해 재시도를 제한합니다",
@@ -159,6 +160,19 @@ def evaluate(db,event,spec,rules,now,thresholds=None):
 
 
 def agent_watchdog(db,now):
+    from server.ha import snapshot
+    pairs,_=snapshot(db,watch=True)
+    incidents={row["target"] for row in db.execute("""SELECT target FROM alerts
+        WHERE site_id=%s AND code='agent_ha' AND recovered_at IS NULL""",(SITE,))}
+    for p in pairs:
+        check=p["check"]
+        if check["issues"]:
+            target=check["target"]
+            if target not in incidents:
+                signal(db,"agent_ha",target,True,now,dict(name=check["issues"][0],**check))
+            incidents.discard(target)
+    for target in incidents:
+        signal(db,"agent_ha",target,False,now,{"reason":"인계 조건 복구 또는 대상 변경"})
     # One incident per gateway and cause, even when hundreds of sensors share a bus.
     active={(r["target"],r["code"]) for r in db.execute(
         """SELECT target,code FROM alerts WHERE site_id=%s AND recovered_at IS NULL

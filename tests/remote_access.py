@@ -462,6 +462,23 @@ def ha_flow(c,headers,folder):
     manage("create",status=409)
     first=beat(a)
     assert first["ha"]["role"]=="active" and first["inputs"]
+    from server.rules import agent_watchdog
+    from datetime import datetime,timezone
+    assert pair()["check"]==dict(sensors=1,target=b,issues=[])
+    agents[b].edge.config["modbus"]=""
+    beat(b)
+    assert "기본 장비" in pair()["check"]["issues"][0]
+    manage("switch",pair()["generation"],409)
+    with connect() as db:
+        for _ in range(2):
+            agent_watchdog(db,datetime.now(timezone.utc))
+        assert db.execute("SELECT count(*) n FROM alerts WHERE code='agent_ha' AND recovered_at IS NULL").fetchone()["n"]==1
+    agents[b].edge.config["modbus"]="127.0.0.1"
+    beat(b)
+    with connect() as db:
+        agent_watchdog(db,datetime.now(timezone.utc))
+        assert not db.execute("SELECT 1 FROM alerts WHERE code='agent_ha' AND recovered_at IS NULL").fetchone()
+    assert not pair()["first_good_at"]
     assert not beat(b)["inputs"]
     old=first["ha"]["generation"]
     boot=agents[a].boot
@@ -473,6 +490,7 @@ def ha_flow(c,headers,folder):
     assert payload["generation"]==old and "_generation" not in payload["readings"][0]
     assert post(a,"readings",payload).status_code==200
     assert post(a,"readings",payload).status_code==200
+    assert pair()["first_good_point"]=="site.a.b.temp"
     assert post(a,"readings",dict(payload,generation=None)).status_code==409
     assert post(b,"readings",dict(payload,gateway_id=b)).status_code==409
     with connect() as db:
@@ -487,7 +505,18 @@ def ha_flow(c,headers,folder):
     assert post(a,"readings",payload).status_code==409
     second=beat(b)
     assert second["inputs"]==first["inputs"] and second["ha"]["generation"]!=old
+    assert not pair()["first_good_at"]
+    error=batch(b)
+    error["readings"][0].update(quality="comm_error",value=None)
+    assert post(b,"readings",error).status_code==200
+    assert not pair()["first_good_point"]
+    # Drop the synthetic queue row only after its successful acknowledgement.
+    box=Outbox(folder/(b+"ha.db"),b)
+    box.confirmed(error["message_id"])
+    box.db.close()
     assert post(b,"readings",batch(b)).status_code==200
+    assert pair()["first_good_at"] and pair()["check"]["target"]==a
+    print("HA missing link, guarded switch, alert recovery and generation-specific first reading passed")
     assert not beat(a)["inputs"]
     manage("remove",old,409)
     current=pair()

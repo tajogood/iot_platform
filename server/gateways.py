@@ -192,7 +192,7 @@ def ingest(gid:str,batch:Batch,x_gateway_key:str=Header(default="")):
     batch.gateway_id=gid
     with connect() as db:
         authenticate(db,gid,x_gateway_key)
-        logical,leased=ha.source(db,gid,batch.generation)
+        logical,leased,needs_confirmation=ha.source(db,gid,batch.generation)
         ids = {r.point_id for r in batch.readings}
         allowed = db.execute("""SELECT point_id,spec->'edge'->>'driver' AS driver FROM points WHERE site_id=%s AND source='push'
             AND spec->>'gateway_id'=%s AND state IN ('testing','operating','maintenance')
@@ -212,6 +212,8 @@ def ingest(gid:str,batch:Batch,x_gateway_key:str=Header(default="")):
             raise HTTPException(422,"측정 시각 범위 오류")
         try:
             mid=store_message(db,batch,batch.model_dump_json(exclude={"generation"} if batch.generation is None else set()).encode())
+            if needs_confirmation:
+                ha.confirm_sample(db,logical,batch)
         except ValueError as exc:
             raise HTTPException(409,str(exc))
     return {"message_id":mid}

@@ -33,6 +33,80 @@ def devices(db):
         WHERE g.site_id=%s ORDER BY g.gateway_id""",(SITE,)).fetchall()
 
 
+def requirements(db):
+    # One aggregate for all device plans. No IPs or serial paths leave the agents.
+    return {row["gid"]:row for row in db.execute("""SELECT spec->>'gateway_id' AS gid,
+        count(*) AS sensors,
+        bool_and(spec->'edge'->>'driver'='modbus') AS supported,
+        array_agg(DISTINCT coalesce(spec->'edge'->>'link','')) AS links
+        FROM points WHERE site_id=%s AND source='push'
+        AND jsonb_typeof(spec->'edge')='object' AND state IN ('testing','operating')
+        GROUP BY spec->>'gateway_id'""",(SITE,))}
+
+
+def assess(members,plans,main,spare,target=None):
+    plan=plans.get(main)
+    issues=[]
+    if not plan:
+        issues.append("주 장비에 시험·운영 센서가 없습니다")
+    elif not plan["supported"]:
+        issues.append("주 장비에 Modbus TCP 이외의 자동 수집 센서가 있습니다")
+    if spare in plans:
+        issues.append("대기 장비의 별도 센서 배정을 해제하세요")
+    for gid,peer in ((main,spare),(spare,main)):
+        if target and gid!=target:
+            continue
+        d=members.get(gid)
+        if not d or not d["enabled"]:
+            issues.append(gid+" · 수신 중지 또는 미등록")
+        elif not d["fresh"]:
+            issues.append(gid+" · 최근 25초 내 상태 보고 없음")
+        elif not d["integrated"] or d["peer"]!=peer:
+            issues.append(gid+" · 현장 콘솔에서 상대 ID "+peer+" 지정 필요")
+        else:
+            missing=set((plan or {}).get("links",[]))-set(d["tcp"] or [])
+            if missing:
+                issues.append(gid+" · TCP 장비 설정 누락 또는 수집 지연 · "+", ".join(k or "기본 장비" for k in sorted(missing)))
+            if not target and d["pending"]!="0":
+                issues.append(gid+" · 전송 대기열 확인 필요")
+    return dict(sensors=plan["sensors"] if plan else 0,issues=issues)
+
+
+def snapshot(db,watch=False):
+    pairs=db.execute("""SELECT main_id,spare_id,holder,desired,generation,switched,switches,confirmed,
+        first_good_at,first_good_point,
+        greatest(0,ceil(extract(epoch FROM expires-clock_timestamp())))::int AS remaining
+        FROM gateway_pairs WHERE site_id=%s ORDER BY main_id""",(SITE,)).fetchall()
+    if watch and not pairs:
+        return [],[]
+    members={d["gid"]:d for d in devices(db)}
+    plans=requirements(db)
+    for p in pairs:
+        main,spare=p["main_id"],p["spare_id"]
+        target=spare if main==p["holder"] else main
+        p["check"]=assess(members,plans,main,spare,target)
+        p["check"]["target"]=target
+    if watch:
+        return pairs,[]
+    for d in members.values():
+        if d["peer"] in members:
+            d["check"]=assess(members,plans,d["gid"],d["peer"])
+    return pairs,list(members.values())
+
+
+def confirm_sample(db,logical,batch):
+    # A replay or a timestamp collision must not certify a different message.
+    for r in batch.readings:
+        if r.quality!="good":
+            continue
+        if db.execute("""UPDATE gateway_pairs SET first_good_at=clock_timestamp(),first_good_point=%s
+            WHERE site_id=%s AND main_id=%s AND generation=%s AND first_good_at IS NULL
+            AND EXISTS (SELECT 1 FROM readings WHERE site_id=%s AND point_id=%s
+                AND ts=%s AND message_id=%s AND quality='good') RETURNING main_id""",
+            (r.point_id,SITE,logical,batch.generation,SITE,r.point_id,r.ts,batch.message_id)).fetchone():
+            return
+
+
 def inputs(db,gid):
     return db.execute("""SELECT point_id,spec->'edge' AS edge,(spec->>'interval_s')::int AS seconds
         FROM points WHERE site_id=%s AND source='push' AND spec->>'gateway_id'=%s
@@ -47,13 +121,11 @@ def compatible(plan,tcp):
 @manage.get("/gateways/ha")
 def status():
     with connect() as db:
-        pairs=db.execute("""SELECT main_id,spare_id,holder,desired,generation,switched,switches,confirmed,
-            greatest(0,ceil(extract(epoch FROM expires-clock_timestamp())))::int AS remaining
-            FROM gateway_pairs WHERE site_id=%s ORDER BY main_id""",(SITE,)).fetchall()
+        pairs,rows=snapshot(db)
         events=db.execute("""SELECT actor,happened_at,kind,detail FROM device_history
             WHERE site_id=%s AND (kind LIKE '이중화 %%' OR kind='수집 장비 전환')
             ORDER BY id DESC LIMIT 20""",(SITE,)).fetchall()
-        return dict(devices=devices(db),pairs=pairs,events=events)
+        return dict(devices=rows,pairs=pairs,events=events)
 
 
 @manage.post("/gateways/ha")
@@ -67,16 +139,13 @@ def change(item:Pair,actor=Depends(admin)):
             AND gateway_id=ANY(%s) ORDER BY gateway_id FOR UPDATE""",(SITE,ids)).fetchall()
         pair=find(db,main)
         members={d["gid"]:d for d in devices(db)}
-        def ready(gid,peer):
-            d=members.get(gid)
-            return d and d["enabled"] and d["fresh"] and d["integrated"] and d["peer"]==peer
         if item.op=="create":
-            if main==spare or pair or find(db,spare) or not ready(main,spare) or not ready(spare,main):
-                raise HTTPException(409,"다른 이중화 그룹에 속하지 않고 서로를 지정한 두 장비의 최근 보고를 확인하세요")
-            plan=inputs(db,main)
-            if not plan or inputs(db,spare) or not all(compatible(plan,members[g]["tcp"]) for g in ids):
-                raise HTTPException(409,"주 장비의 Modbus TCP 센서와 두 PC의 장비 ID를 확인하고 대기 장비의 기존 수집을 해제하세요")
-            if any(members[g]["pending"]!="0" for g in ids) or db.execute("""SELECT 1 FROM agent_jobs
+            if main==spare or pair or find(db,spare):
+                raise HTTPException(409,"서로 다른 미배정 게이트웨이를 선택하세요")
+            check=assess(members,requirements(db),main,spare)
+            if check["issues"]:
+                raise HTTPException(409," / ".join(check["issues"]))
+            if db.execute("""SELECT 1 FROM agent_jobs
                 WHERE site_id=%s AND gateway_id=ANY(%s) AND status='pending' AND expires>clock_timestamp()""",
                 (SITE,ids)).fetchone():
                 raise HTTPException(409,"전송 대기열과 원격 작업을 먼저 완료하세요")
@@ -91,9 +160,11 @@ def change(item:Pair,actor=Depends(admin)):
                 db.execute("DELETE FROM gateway_pairs WHERE site_id=%s AND main_id=%s",(SITE,main))
             else:
                 target=spare if pair["holder"]==main else main
-                if (pair["desired"] or not ready(target,pair["holder"])
-                        or not compatible(inputs(db,main),members[target]["tcp"])):
-                    raise HTTPException(409,"전환 대상의 보고, 장비 설정 및 진행 중인 전환을 확인하세요")
+                if pair["desired"]:
+                    raise HTTPException(409,"이미 전환 중입니다")
+                check=assess(members,requirements(db),main,spare,target)
+                if check["issues"]:
+                    raise HTTPException(409," / ".join(check["issues"]))
                 db.execute("UPDATE gateway_pairs SET desired=%s WHERE site_id=%s AND main_id=%s",(target,SITE,main))
         log(db,"gateway:"+main,actor,"이중화 "+{"create":"등록","remove":"해제","switch":"전환 요청"}[item.op],item.model_dump(mode="json"))
         return {"ok":True}
@@ -123,6 +194,7 @@ def grant(db,gid,health):
             return idle("standby")
     else:
         row=db.execute("""UPDATE gateway_pairs SET confirmed=true,holder=%s,holder_boot=%s,generation=gen_random_uuid(),desired=NULL,
+            first_good_at=NULL,first_good_point=NULL,
             expires=clock_timestamp()+interval '40 seconds', switches=switches+%s,
             switched=CASE WHEN holder<>%s THEN clock_timestamp() ELSE switched END
             WHERE site_id=%s AND main_id=%s RETURNING generation""",(gid,health.boot,int(owner!=gid),gid,SITE,main)).fetchone()
@@ -137,7 +209,7 @@ def source(db,gid,generation):
     if generation is not None:
         if not pair or not pair["live"] or pair["holder"]!=gid or pair["generation"]!=generation:
             raise HTTPException(409,"만료된 수집 권한 · 원본을 현장에 보류합니다")
-        return pair["main_id"],True
+        return pair["main_id"],True,pair["first_good_at"] is None
     if pair and not pair["confirmed"] and pair["live"] and gid==pair["main_id"]:
-        return gid,None  # Finish pre-pair traffic until the first lease is issued.
-    return gid,False if pair else None
+        return gid,None,False  # Finish pre-pair traffic until the first lease is issued.
+    return gid,False if pair else None,False

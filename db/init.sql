@@ -400,3 +400,5 @@ CREATE TABLE IF NOT EXISTS gateway_pairs (
     FOREIGN KEY(site_id,spare_id) REFERENCES push_gateways,
     CHECK(main_id<>spare_id AND holder IN (main_id,spare_id))
 );
+ALTER TABLE gateway_pairs ADD COLUMN IF NOT EXISTS first_good_at timestamptz;
+ALTER TABLE gateway_pairs ADD COLUMN IF NOT EXISTS first_good_point text;
