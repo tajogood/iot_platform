@@ -1,0 +1,153 @@
+import asyncio
+import json
+from gateway.outbox import Outbox
+import socketserver
+import struct
+import threading
+import time
+import unittest
+from unittest.mock import Mock, patch
+
+from gateway.edge import Edge
+from gateway.polling import Rejected
+
+
+def sensor(channel, unit=1, name=None, **spec):
+    edge=dict(driver="modbus",channel=channel,device=unit,multiplier=1)
+    edge.update(spec)
+    return dict(point_id=name or f"demo.room.p.m{unit}_{channel}",seconds=1,edge=edge)
+
+
+class Box:
+    def __init__(self):
+        self.samples=[]
+
+    def add(self, readings):
+        self.samples.extend(readings)
+
+    add_individual=add
+
+
+class Polling(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.edge=Edge(None,"gw-02",dict(modbus="127.0.0.1"))
+        self.box=Box()
+
+    def plan(self, rows):
+        self.edge.sync(200,dict(inputs=rows),None,None)
+
+    async def cycle(self):
+        await self.edge.cycle(self.box)
+
+    async def test_tcp_500_registers(self):
+        requests=[]
+        self.box=Outbox(":memory:","gw-02")
+        self.addCleanup(self.box.db.close)
+        sql=[]
+        self.box.db.set_trace_callback(sql.append)
+        class Meter(socketserver.StreamRequestHandler):
+            def handle(self):
+                req=self.rfile.read(12)
+                start,n=struct.unpack(">HH",req[8:])
+                requests.append((start,n))
+                self.wfile.write(req[:4]+struct.pack(">HBBB",3+2*n,req[6],4,2*n)+
+                                 struct.pack(">"+str(n)+"H",*range(start,start+n)))
+        with socketserver.TCPServer(("127.0.0.1",0),Meter) as meter:
+            t=threading.Thread(target=meter.serve_forever,args=(.01,),daemon=True)
+            t.start()
+            self.edge.config["modbus_port"]=meter.server_address[1]
+            try:
+                self.plan([sensor(n) for n in reversed(range(500))])
+                await self.cycle()
+            finally:
+                await asyncio.to_thread(meter.shutdown)
+                t.join()
+        self.assertEqual(requests,[(0,125),(125,125),(250,125),(375,125)])
+        saved=[json.loads(row[0]) for row in self.box.db.execute("SELECT body FROM pending ORDER BY rowid")]
+        self.assertEqual([r["readings"][0]["value"] for r in saved],list(range(500)))
+        self.assertEqual(len({r["message_id"] for r in saved}),500)
+        self.assertEqual(sql.count("COMMIT"),4)
+        self.assertEqual(self.edge.poller.stats()["merged"],496)
+
+    async def test_types_gaps_due_and_quality(self):
+        self.plan([sensor(0,data_type="int16",multiplier=.1),sensor(1,data_type="float32",byte_order="word"),
+                   sensor(3,data_type="float32"),sensor(5),sensor(8)])
+        self.edge.read_words=Mock(side_effect=[[65511,0,16828,0x7fc0,0,9],[33]])
+        await self.cycle()
+        await self.cycle()
+        self.assertEqual([r["value"] for r in self.box.samples],[-2.5,23.5,None,9,33])
+        self.assertEqual([c.args[1] for c in self.edge.read_words.call_args_list],[6,1])
+
+    async def test_independent_io_while_blocked_and_revoked(self):
+        start,release=threading.Event(),threading.Event()
+        def read(spec,n,cfg):
+            if spec.get("link")=="slow":
+                start.set()
+                release.wait(3)
+            return [9]
+        self.edge.config.update(mqtt="test",links={"slow":dict(driver="modbus",host="127.0.0.2",port=502)})
+        self.edge.mqtt=Mock()
+        self.edge.read_words=read
+        self.plan([sensor(0,link="slow"),sensor(1),sensor(2,driver="mqtt",topic="larix/t")])
+        try:
+            await self.edge.cycle(self.box,wait=False)
+            self.assertTrue(await asyncio.to_thread(start.wait,1))
+            self.edge.events.put(("larix/t",b"17","stamp"))
+            for _ in range(100):
+                await self.edge.cycle(self.box,wait=False)
+                if len(self.box.samples)==2:
+                    break
+                await asyncio.sleep(.005)
+            self.assertCountEqual([r["value"] for r in self.box.samples],[9,17])
+            self.edge.sync(403,None,None,None)
+        finally:
+            release.set()
+            await self.edge.poller.reap(True)
+        self.assertEqual(len(self.box.samples),2)
+
+    async def test_one_bus_serializes_different_units_and_functions(self):
+        active=peak=0
+        calls=[]
+        def read(s,n,cfg):
+            nonlocal active,peak
+            active+=1
+            peak=max(active,peak)
+            calls.append((s["device"],s["function"],n))
+            time.sleep(.01)
+            active-=1
+            return [0]*n
+        self.edge.config.update(links={k:dict(driver="rtu",path="/dev/ttyUSB0") for k in ["a","b"]})
+        self.edge.read_words=read
+        self.plan([sensor(i,unit,driver="rtu",link=link,function=fc)
+                   for i,(unit,link,fc) in enumerate([(1,"a",3),(1,"a",4),(2,"b",4),(2,"b",4)])])
+        await self.cycle()
+        self.assertEqual(peak,1)
+        self.assertEqual(calls,[(1,3,1),(1,4,1),(2,4,2)])
+
+    async def test_refused_range_falls_back_and_remembers(self):
+        self.edge.read_words=Mock(side_effect=[Rejected(),[5],[7],[6],[8]])
+        self.plan([sensor(0),sensor(1)])
+        await self.cycle()
+        self.edge.due.clear()
+        await self.cycle()
+        self.assertEqual([r["value"] for r in self.box.samples],[5,7,6,8])
+        self.assertEqual(self.edge.poller.fallbacks,1)
+        self.assertEqual([c.args[1] for c in self.edge.read_words.call_args_list],[2,1,1,1,1])
+
+    async def test_backoff_per_unit_and_recovery(self):
+        calls=[]
+        def read(s,n,cfg):
+            calls.append(s["device"])
+            if s["device"]==1 and calls.count(1)<=2:
+                raise TimeoutError()
+            return [5]
+        self.edge.read_words=read
+        self.plan([sensor(0),sensor(0,2)])
+        clock=time.monotonic()
+        with patch("gateway.polling.time",Mock(monotonic=lambda:clock)),patch("gateway.edge.time",Mock(monotonic=lambda:clock)):
+            for offset in (0,1,1,1,3,1):
+                clock+=offset
+                await self.cycle()
+        self.assertEqual(calls,[1,2,2,1,2,2,1,2,1,2])
+        self.assertFalse(self.edge.errors)
+        self.assertFalse(self.edge.poller.failures)

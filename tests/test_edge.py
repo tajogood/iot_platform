@@ -104,14 +104,15 @@ class EdgeChecks(unittest.TestCase):
         plan=[dict(point_id="site.a.room."+driver,seconds=60,edge=dict(driver=driver,channel=2,
                    device=1,topic="larix/temp",multiplier=0.1)) for driver in ("modbus","bacnet","mqtt")]
         edge.sync(200,dict(inputs=plan),None,self.agent)
-        edge.modbus=Mock(return_value=100)
+        edge.read_words=Mock(return_value=[100])
         edge.bacnet=AsyncMock(return_value=250)
         edge.mqtt=Mock()
         edge.events.put(("larix/temp",b"11",utc()))
         asyncio.run(edge.cycle(box))
         asyncio.run(edge.cycle(box))
         rows=[json.loads(x[0])["readings"][0] for x in box.db.execute("SELECT body FROM pending")]
-        self.assertEqual([r["value"] for r in rows],[10,25,1.1])
+        self.assertEqual({r["point_id"].split(".")[-1]:r["value"] for r in rows},
+                         {"modbus":10,"bacnet":25,"mqtt":1.1})
         edge.sync(403,None,None,self.agent)
         edge.events.put(("larix/temp",b"99",utc()))
         asyncio.run(edge.cycle(box))
@@ -179,8 +180,8 @@ class EdgeChecks(unittest.TestCase):
             self.addCleanup(box.db.close)
             asyncio.run(edge.cycle(box))
             samples=[json.loads(x[0])["readings"][0] for x in box.db.execute("SELECT body FROM pending ORDER BY rowid")]
-            self.assertEqual([r["value"] for r in samples],[17.5,23.8,None])
-            self.assertEqual(samples[-1]["quality"],"comm_error")
+            self.assertEqual({r["point_id"].split(".")[-1]:r["value"] for r in samples},{"east":17.5,"west":23.8,"missing":None})
+            self.assertEqual(next(r for r in samples if r["point_id"].endswith("missing"))["quality"],"comm_error")
             edge.config["modbus"]="127.0.0.1"
             with self.assertRaises(ValueError):
                 edge.address(dict(driver="modbus",link="missing"))

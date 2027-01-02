@@ -93,5 +93,5 @@ def heartbeat(db,edge,code):
 
 def worker(db,edge):
     with db:
-        put(db,"worker",dict(at=time.time(),errors=sorted(edge.errors),
+        put(db,"worker",dict(at=time.time(),errors=sorted(edge.errors),polling=edge.poller.stats(),
                              revision=edge.config.get("local_revision","")))

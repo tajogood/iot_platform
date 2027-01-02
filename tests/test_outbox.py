@@ -25,6 +25,13 @@ class DeliveryTest(unittest.TestCase):
         self.addCleanup(box.db.close)
         return box
 
+    def test_block_rollback(self):
+        box=self.open("gw-02")
+        with self.assertRaises(ValueError):
+            box.add_individual(self.rows+[dict(self.rows[0],value=float("nan"))])
+        self.assertEqual(box.count(),0)
+        self.assertEqual(box.db.execute("SELECT count(*) FROM local_last").fetchone()[0],0)
+
     def test_upgrade_offline_restart(self):
         db=sqlite3.connect(self.path)
         db.execute("CREATE TABLE pending(id TEXT UNIQUE,body TEXT NOT NULL)")

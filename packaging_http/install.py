@@ -17,7 +17,7 @@ def install():
     root = Path.home()/".larix-iot"
     root.mkdir(mode=0o700, exist_ok=True)
     dest = root/VERSION
-    names = ["console.py","console.html","gateway/local.py","gateway/registers.py","transport.py", "launcher.py", "gateway/__init__.py", "gateway/remote.py",
+    names = ["console.py","console.html","gateway/local.py","gateway/registers.py","gateway/polling.py","transport.py", "launcher.py", "gateway/__init__.py", "gateway/remote.py",
              "service.py", "requirements.txt", "gateway/edge.py", "gateway/upgrade.py", "gateway/http_sender.py", "gateway/outbox.py",
              "start.cmd" if platform.system()=="Windows" else "start.sh"]
     if dest.exists():

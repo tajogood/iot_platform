@@ -9,7 +9,7 @@ from queue import Queue, Empty
 import threading
 import time
 
-from gateway import local, registers
+from gateway import local, registers, polling
 from gateway.outbox import Outbox, utc
 
 
@@ -35,6 +35,7 @@ class Edge:
         self.bac = None
         self.topics = set()
         self.due = {}
+        self.poller = polling.Poller(self)
 
     def health(self):
         ready=serial_available()
@@ -47,7 +48,9 @@ class Edge:
             self.plan = []
             self.deadline = 0
         if code == 200:
-            self.plan = reply.get("inputs",[])
+            inputs = reply.get("inputs",[])
+            if inputs != self.plan:
+                self.plan = inputs
             self.deadline = time.monotonic()+86400
         if self.db is not None:
             local.heartbeat(self.db,self,code)
@@ -74,27 +77,30 @@ class Edge:
                     time.sleep(5)
         threading.Thread(target=worker,daemon=True).start()
 
-    def address(self,spec):
+    def address(self,spec,config=None):
+        config=self.config if config is None else config
         driver=spec["driver"]
         if spec.get("link"):
-            link=self.config.get("links",{}).get(spec["link"])
+            link=config.get("links",{}).get(spec["link"])
             if not link or link["driver"]!=driver:
                 raise ValueError("Unknown local device")
             return link["host"],int(link["port"])
-        return self.config[driver],int(self.config.get(driver+"_port",502 if driver=="modbus" else 47808))
+        return config[driver],int(config.get(driver+"_port",502 if driver=="modbus" else 47808))
 
     def modbus(self, spec):
+        words=self.read_words(spec,polling.size(spec),self.config)
+        return registers.decode(words,spec.get("data_type","uint16"),spec.get("byte_order","big"))
+
+    def read_words(self,spec,count,config):
         from pymodbus.client import ModbusTcpClient, ModbusSerialClient
-        kind,order=spec.get("data_type","uint16"),spec.get("byte_order","big")
-        count=registers.width(kind,order,spec["channel"])
         if spec.get("driver")=="rtu":
-            bus=self.config["links"][spec["link"]]
+            bus=config["links"][spec["link"]]
             if bus["driver"]!="rtu" or not 1<=spec["device"]<=247:
                 raise ValueError("Invalid serial bus or unit")
             client=ModbusSerialClient(bus["path"],baudrate=bus["baud"],parity=bus["parity"],
                                       bytesize=8,stopbits=bus["stop"],timeout=1,retries=0)
         else:
-            host,port=self.address(dict(spec,driver="modbus"))
+            host,port=self.address(dict(spec,driver="modbus"),config)
             client=ModbusTcpClient(host,port=port,timeout=2,retries=0)
         try:
             if spec.get("driver")=="rtu":
@@ -105,8 +111,10 @@ class Edge:
             read={3:client.read_holding_registers,4:client.read_input_registers}[spec.get("function",4)]
             result=read(spec["channel"],count=count,device_id=spec["device"])
             if result.isError():
-                raise OSError("Modbus read")
-            return registers.decode(result.registers,kind,order)
+                raise polling.Rejected("Modbus exception")
+            if len(result.registers)!=count:
+                raise polling.Rejected("Incomplete Modbus response")
+            return result.registers
         finally:
             client.close()
 
@@ -147,6 +155,9 @@ class Edge:
         self.bus,self.topics=bus,topics
 
     def save(self, box, row, raw, ts):
+        box.add([self.reading(row,raw,ts)])
+
+    def reading(self, row, raw, ts):
         pid=row["point_id"]
         try:
             value=float(raw)*row["edge"]["multiplier"]
@@ -156,14 +167,23 @@ class Edge:
         except (TypeError,ValueError,OverflowError):
             self.errors.add(pid)
             value=None
-        box.add([dict(point_id=pid,ts=ts,value=value,quality="good" if value is not None else "comm_error")])
+        return dict(point_id=pid,ts=ts,value=value,quality="good" if value is not None else "comm_error")
 
-    async def cycle(self, box):
+    async def cycle(self, box, wait=True):
+        await self.poller.reap()
         plan=self.plan if time.monotonic()<self.deadline else []
-        ids={r["point_id"] for r in plan}
-        self.errors.intersection_update(ids)
-        self.due={k:v for k,v in self.due.items() if k in ids}
+        if self.poller.plan is not plan:
+            previous={r["point_id"]:r for r in self.poller.plan or []}
+            same={r["point_id"] for r in plan if previous.get(r["point_id"])==r}
+            self.errors.intersection_update(same)
+            self.due={k:v for k,v in self.due.items() if k in same}
+        self.poller.dispatch(box,plan)
+        if wait:
+            await self.poller.reap(True)
         subs={}
+        if self.plan is not plan or time.monotonic()>=self.deadline:
+            self.mqtt(set())
+            return
         for row in plan:
             pid,spec=row["point_id"],row["edge"]
             if spec["driver"]=="mqtt":
@@ -171,24 +191,6 @@ class Edge:
                     subs.setdefault(spec["topic"],[]).append(row)
                 else:
                     self.errors.add(pid)
-                continue
-            if time.monotonic()<self.due.get(pid,0):
-                continue
-            self.due[pid]=time.monotonic()+row["seconds"]
-            if not spec.get("link") and not self.config.get(spec["driver"]):
-                self.errors.add(pid)
-                continue
-            try:
-                if spec["driver"] in ("modbus","rtu"):
-                    raw=await asyncio.to_thread(self.modbus,spec)
-                elif spec["driver"]=="bacnet":
-                    raw=await self.bacnet(spec)
-                else:
-                    continue
-            except Exception:
-                raw=None
-            if row in self.plan:
-                self.save(box,row,raw,utc())
         try:
             self.mqtt(set(subs))
         except Exception:
@@ -229,9 +231,10 @@ class Edge:
                 if time.monotonic()>=tick:
                     self.refresh(box.db)
                     tick=time.monotonic()+5
-                await self.cycle(box)
+                await self.cycle(box,wait=False)
                 await asyncio.sleep(.25)
         finally:
+            await self.poller.close()
             box.db.close()
             if self.bac:
                 self.bac.close()

@@ -81,6 +81,12 @@ class Offline(unittest.TestCase):
                 local.log(self.db,"sensor",str(i))
         self.assertEqual(self.db.execute("SELECT count(*) FROM local_events").fetchone()[0],300)
 
+    def test_polling_summary(self):
+        self.edge.poller.reads=4
+        self.edge.poller.merged=496
+        local.worker(self.db,self.edge)
+        self.assertEqual(self.status()["polling"],dict(reads=4,merged=496,waiting=0,fallbacks=0))
+
     def test_local_setting_and_conflict(self):
         fields=self.status()["fields"]
         for invalid in (dict(mqtt="other.local"),dict(modbus_port=65536),dict(bacnet="10.0.0.1")):

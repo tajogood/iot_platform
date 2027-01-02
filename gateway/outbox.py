@@ -66,6 +66,16 @@ class Outbox:
             self.db.execute("UPDATE pending SET due=0 WHERE due>?", (time.time()+301,))
 
     def add(self, readings):
+        with self.db:
+            return self._insert(readings)
+
+    def add_individual(self, readings):
+        """One durable commit per poll block, retaining per-point delivery and retry."""
+        with self.db:
+            for reading in readings:
+                self._insert([reading])
+
+    def _insert(self, readings):
         mid = str(uuid.uuid4())
         if self.http_gateway:
             if not 1 <= len(readings) <= 100:
@@ -75,12 +85,11 @@ class Outbox:
             body = dict(schema_version=1, gateway_id=GATEWAY, message_id=mid,
                         sent_at=utc(), readings=readings)
         now = time.time()
-        with self.db:
-            self.db.execute("INSERT INTO pending(id,body,due,queued) VALUES (?,?,?,?)",
-                            (mid, json.dumps(body, separators=(",", ":"), allow_nan=False), now, now))
-            if self.http_gateway:
-                for reading in readings:
-                    local.sample(self.db,reading)
+        self.db.execute("INSERT INTO pending(id,body,due,queued) VALUES (?,?,?,?)",
+                        (mid, json.dumps(body, separators=(",", ":"), allow_nan=False), now, now))
+        if self.http_gateway:
+            for reading in readings:
+                local.sample(self.db,reading)
         return mid
 
     def count(self):
