@@ -9,3 +9,4 @@ bacpypes3==0.2.2
 XlsxWriter==3.2.5
 openpyxl==3.1.5
 defusedxml==0.7.1
+asyncua==1.1.8

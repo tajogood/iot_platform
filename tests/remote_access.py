@@ -412,6 +412,76 @@ def run(folder):
         assert len(db.execute("SELECT 1 FROM notification_jobs WHERE status='cancelled'").fetchall())==6
     print("Gateway outage, restart and Modbus alert deduplication, recovery and notification cancellation passed")
     ha_flow(c,headers,Path(folder))
+    asyncio.run(ua_flow(c,headers,Path(folder)))
+
+
+async def ua_flow(c,headers,folder):
+    from asyncua import Server
+    from gateway.outbox import Outbox
+    import socket
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1",0))
+        endpoint=f"opc.tcp://127.0.0.1:{sock.getsockname()[1]}/plc/"
+    server=Server()
+    await server.init()
+    server.set_endpoint(endpoint)
+    idx=await server.register_namespace("urn:larix:qa")
+    obj=await server.nodes.objects.add_object(idx,"Pump")
+    await obj.add_variable(idx,"Temperature",21.5)
+    await obj.add_variable(idx,"Running",False)
+    await obj.add_variable(idx,"Ignored","text")
+    box=Outbox(folder/"ua.db","gw-02")
+    agent=Agent(folder,"gw-02")
+    edge=agent.edge=Edge(folder,"gw-02",dict(gid="gw-02",ua_url=endpoint))
+    api="/api/v1/manage/gateways/gw-02/opcua"
+    def send(action,body):
+        res=c.post("/api/v1/gateways/gw-02/"+action,headers={"X-Gateway-Key":"local"},json=body)
+        assert res.status_code==200,res.text
+        return res.json()
+    def beat():
+        status=agent.status()
+        assert endpoint not in json.dumps(status)
+        edge.sync(200,send("heartbeat",dict(pending=0,retrying=0,held=0,recovered=0,
+                oldest_s=0,last_ack=None,remote=status)),None,agent)
+    def register(sensors,expected):
+        res=c.post(api,headers=headers,json=dict(sensors=sensors))
+        assert res.status_code==expected,res.text
+    with connect() as db:
+        db.execute("UPDATE points SET state='disabled'")
+    async with server:
+        await edge.cycle(box)
+        beat()
+        assert c.get(api).status_code==403
+        catalog=c.get(api,headers=headers).json()
+        assert catalog["state"]=="ready",catalog
+        tags={t["kind"]:t["key"] for t in catalog["tags"]}
+        assert set(tags)=={"Double","Boolean"},catalog
+        temp=dict(point_id="qa.ua.pump.temp",name="Pump Temp",source="push",unit="degC",
+                  gateway_id="gw-02",address=0,edge=dict(driver="opcua",ua_tag=tags["Double"]))
+        run=dict(temp,point_id="qa.ua.pump.run",name="Pump Run",unit="bool",
+                 edge=dict(driver="opcua",ua_tag=tags["Boolean"]))
+        register([temp,dict(run,edge=dict(driver="opcua",ua_tag="0"*64))],409)
+        register([temp,dict(run,unit="count")],422)
+        assert not c.get(api,headers=headers).json()["linked"]
+        register([temp,run],200)
+        register([dict(temp,point_id="qa.ua.pump.other",name="other")],409)
+        beat()
+        await edge.cycle(box)
+        got={}
+        for _ in range(2):
+            mid,raw,_=box.next_due()
+            payload=json.loads(raw)
+            sample=payload["readings"][0]
+            got[sample["point_id"]]=sample["value"]
+            send("readings",payload)
+            box.confirmed(mid)
+        assert got=={temp["point_id"]:21.5,run["point_id"]:0},got
+        with connect() as db:
+            assert db.execute("SELECT count(*) AS n FROM readings WHERE point_id LIKE 'qa.ua.%'").fetchone()["n"]==2
+            db.execute("UPDATE push_queue_status SET received_at=received_at-interval '200 seconds'")
+        assert c.get(api,headers=headers).json()["state"]=="stale"
+    box.db.close()
+    print("OPC UA browse, atomic registration, polling and receipt passed")
 
 
 def ha_flow(c,headers,folder):

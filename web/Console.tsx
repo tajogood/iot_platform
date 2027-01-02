@@ -860,7 +860,7 @@ function Manage({ tab }: { tab: number }) {
             rows={visible.map((r: Item) => [
               r.name,
               states[r.state],
-              r.spec.edge?r.spec.gateway_id+' · '+r.spec.edge.driver+' · '+(r.spec.edge.link||'기본')+' · '+(r.spec.edge.topic||r.spec.edge.channel)+(['rtu','modbus'].includes(r.spec.edge.driver)?' · '+describe(r.spec.edge):''):r.spec.gateway_id==='_mqtt'?'MQTT · '+r.spec.topic:r.spec.gateway_id==='_direct'?'센서 직접 PUSH':r.spec.source==='push'?r.spec.gateway_id+' · HTTP PUSH':'gw-01 · '+r.spec.source+' 폴링',
+              r.spec.edge?r.spec.gateway_id+' · '+r.spec.edge.driver+' · '+(r.spec.edge.link||'기본')+' · '+(r.spec.edge.ua_tag?.slice(0,10)||r.spec.edge.topic||r.spec.edge.channel)+(['rtu','modbus'].includes(r.spec.edge.driver)?' · '+describe(r.spec.edge):''):r.spec.gateway_id==='_mqtt'?'MQTT · '+r.spec.topic:r.spec.gateway_id==='_direct'?'센서 직접 PUSH':r.spec.source==='push'?r.spec.gateway_id+' · HTTP PUSH':'gw-01 · '+r.spec.source+' 폴링',
               r.value==null?'—':r.value+' '+r.spec.unit,
               when(r.received_at),
               r.spec.interval_s + '초',

@@ -39,7 +39,8 @@ class EdgeInput(Strict):
     data_type: DataType = "uint16"
     byte_order: ByteOrder = "big"
     link: str = Field(default="",pattern=r"^([a-z][a-z0-9_-]{0,31})?$")
-    driver: Literal["modbus","bacnet","mqtt","rtu"]
+    driver: Literal["modbus","bacnet","mqtt","rtu","opcua"]
+    ua_tag: str = Field(default="",pattern=r"^([a-f0-9]{64})?$")
     function: Literal[3,4] = 4
     channel: int = Field(default=0, ge=0, le=65535)
     device: int = Field(default=1, ge=1, le=247)
@@ -49,6 +50,8 @@ class EdgeInput(Strict):
 
     @model_validator(mode="after")
     def check_words(self):
+        if (self.driver=="opcua")!=bool(self.ua_tag) or (self.ua_tag and (self.link or self.channel or self.device!=1)):
+            raise ValueError("OPC UA 태그 설정 오류")
         if self.driver in ("rtu","modbus"):
             width(self.data_type,self.byte_order,self.channel)
         elif self.data_type!="uint16" or self.byte_order!="big":

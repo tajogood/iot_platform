@@ -14,7 +14,7 @@ from gateway.remote import VERSION
 
 def build(system):
     files = {name:(ROOT/name).read_bytes() for name in
-             ("transport.py","gateway/remote.py","gateway/http_sender.py","gateway/outbox.py","gateway/edge.py","gateway/upgrade.py","gateway/local.py","gateway/registers.py","gateway/polling.py","gateway/link_settings.py","gateway/transfer.py")}
+             ("transport.py","gateway/remote.py","gateway/http_sender.py","gateway/outbox.py","gateway/edge.py","gateway/upgrade.py","gateway/local.py","gateway/registers.py","gateway/polling.py","gateway/link_settings.py","gateway/transfer.py","gateway/opcua_driver.py")}
     for name in ("install.py","launcher.py","service.py","requirements.txt","console.py","console.html"):
         files[name]=(ROOT/"packaging_http"/name).read_bytes()
     if system=="Windows":

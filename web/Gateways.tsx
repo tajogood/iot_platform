@@ -1,3 +1,4 @@
+import {OpcUa} from './OpcUa'
 import {Failover} from "./Failover"
 import {Fleet} from "./Fleet"
 import {Downloads} from './Downloads'
@@ -144,6 +145,7 @@ export function Gateways(){
       <div className="sensorHead"><b>{r.name} · {r.gateway_id}</b><span className={r.status==='연결됨'?'online':''}>{r.status}</span></div>
       <div className="meta">{r.protocol}　{r.location||'위치 미지정'}　·　마지막 수신 {date(r.last_seen)}　·　지연 기준 {r.timeout_s}초</div>
       <DeliverySummary gateway={r}/>
+      {r.protocol!=="MQTT"&&<OpcUa gid={r.gateway_id} api={api}/>}
       <button aria-expanded={remote===r.gateway_id} onClick={()=>inspect(remote===r.gateway_id?"":r.gateway_id)}>원격 관리</button>
       {remote===r.gateway_id&&<Remote gid={r.gateway_id} api={api}/>}
       <button onClick={()=>select(selected===r.gateway_id?'':r.gateway_id)} aria-expanded={selected===r.gateway_id}>연결 센서 {r.points.length}개 {selected===r.gateway_id?'접기':'보기'}</button>

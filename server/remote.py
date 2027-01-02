@@ -65,7 +65,20 @@ class Recovery(Strict):
     reconnections: int = Field(ge=0)
 
 
+class UaTag(Strict):
+    key: str = Field(pattern=r"^[0-9a-f]{64}$")
+    path: str = Field(max_length=120)
+    kind: Literal["Boolean","SByte","Byte","Int16","UInt16","Int32","UInt32","Int64","UInt64","Float","Double"]
+
+
+class UaCatalog(Strict):
+    state: Literal["off","loading","ready","dependency","error"]
+    tags: list[UaTag] = Field(max_length=100)
+    limited: bool = False
+
+
 class Health(Strict):
+    ua: UaCatalog | None = None
     ha_peer: str = Field(default="",pattern=r"^([a-z][a-z0-9_-]{1,47})?$")
     ha_tcp: list[LinkID] = Field(default_factory=list,max_length=65)
     recovery: Recovery | None = None

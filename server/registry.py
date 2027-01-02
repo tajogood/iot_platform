@@ -84,9 +84,31 @@ def log(db,pid,actor,kind,detail):
                (SITE,pid,actor,kind,Jsonb(detail)))
 
 
+def ua_catalog(db,gid):
+    row=db.execute("""SELECT q.body->'remote'->'ua' AS catalog,
+            g.enabled AND q.received_at>clock_timestamp()-interval '125 seconds' AS fresh
+            FROM push_queue_status q JOIN push_gateways g USING (site_id,gateway_id)
+            WHERE q.site_id=%s AND q.gateway_id=%s""",(SITE,gid)).fetchone()
+    if not row or not row["fresh"]:
+        return dict(state="stale",tags=[])
+    return row["catalog"] or dict(state="unsupported",tags=[])
+
+
 def record(db,spec,state,actor,reason,create=False):
     db.execute("SELECT pg_advisory_xact_lock(317001)")
     pid=spec.point_id
+    if spec.edge and spec.edge.driver=="opcua":
+        if db.execute("""SELECT 1 FROM points WHERE site_id=%s AND spec->>'gateway_id'=%s
+                    AND spec->'edge'->>'ua_tag'=%s AND point_id<>%s""",
+                    (SITE,spec.gateway_id,spec.edge.ua_tag,pid)).fetchone():
+            raise HTTPException(409,"이미 연결된 OPC UA 태그입니다")
+        if create or state=="testing":
+            catalog=ua_catalog(db,spec.gateway_id)
+            tag=next((t for t in catalog["tags"] if t["key"]==spec.edge.ua_tag),None)
+            if catalog["state"]!="ready" or not tag:
+                raise HTTPException(409,"최근 게이트웨이 보고에서 해당 태그를 찾을 수 없습니다")
+            if (tag["kind"]=="Boolean")!=(spec.unit=="bool"):
+                raise HTTPException(422,"불리언 태그와 센서 단위를 확인하세요")
     if spec.gateway_id=="_mqtt" and (create or state=="testing"):
         from server.external_mqtt import allowed
         if not allowed(spec.topic):

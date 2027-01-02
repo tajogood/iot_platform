@@ -35,6 +35,8 @@ class Edge:
         self.bac = None
         self.topics = set()
         self.due = {}
+        from gateway.opcua_driver import Catalog
+        self.ua = Catalog()
         self.poller = polling.Poller(self)
         self.probe = None
         self.link_job = None
@@ -89,7 +91,7 @@ class Edge:
         tcp=[k for k,v in self.config.get("links",{}).items() if v["driver"]=="modbus"]
         if self.config.get("modbus"):
             tcp.append("")
-        return dict(ha_peer=peer,ha_tcp=tcp if peer and time.monotonic()-self.collected_at<20 else [],recovery=self.recovery(),link_result=self.link_result(),catalog=link_settings.catalog(self.config),can_probe=True,probe_result=self.probe_result(),typed_modbus=True,rtu=ready,links={k:v["driver"] for k,v in self.config.get("links",{}).items()
+        return dict(ua=self.ua.report,ha_peer=peer,ha_tcp=tcp if peer and time.monotonic()-self.collected_at<20 else [],recovery=self.recovery(),link_result=self.link_result(),catalog=link_settings.catalog(self.config),can_probe=True,probe_result=self.probe_result(),typed_modbus=True,rtu=ready,links={k:v["driver"] for k,v in self.config.get("links",{}).items()
                                     if ready or v["driver"]!="rtu"},integrated=True,inputs=len(self.plan),errors=len(self.errors),
                     ota=self.ota,update_error=self.update_error)
 
@@ -260,6 +262,7 @@ class Edge:
             self.errors.intersection_update(same)
             self.due={k:v for k,v in self.due.items() if k in same}
         link_settings.schedule(self,box,plan)
+        self.ua.schedule(self)
         self.poller.dispatch(box,plan)
         if wait:
             await self.poller.reap(True)

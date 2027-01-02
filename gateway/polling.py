@@ -77,7 +77,7 @@ class Poller:
             return driver,bus["path"]
         if driver=="modbus":
             return driver,*self.edge.address(spec)
-        if driver=="bacnet":
+        if driver in ("bacnet","opcua"):
             return (driver,)
         raise ValueError("Unsupported connection")
 
@@ -184,6 +184,18 @@ class Poller:
         for (unit,fc,link), rows in groups.items():
             if not self.current(plan,config):
                 return
+            if lane[0]=="opcua":
+                from gateway.opcua_driver import read
+                try:
+                    values=await asyncio.wait_for(read(config["ua_url"],edge.folder.parent,edge.ua.lookup,rows),15)
+                except Exception:
+                    values={}
+                if self.current(plan,config):
+                    ts=utc()
+                    box.add_individual([edge.reading(r,values.get(r["edge"]["ua_tag"]),ts) for r in rows])
+                    for row in rows:
+                        edge.due[row["point_id"]]=time.monotonic()+row["seconds"]
+                continue
             if lane[0]=="bacnet":
                 for row in rows:
                     if not self.current(plan,config):

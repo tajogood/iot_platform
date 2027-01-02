@@ -81,7 +81,7 @@ def heartbeat(db,edge,code):
                 log(db,"plan","설정 동기화 · 센서 "+str(len(edge.plan))+"개")
             # On rollback, older readers must never poll a named device on the default address.
             named=any(row["edge"].get("link") for row in edge.plan)
-            typed=any(extended(row["edge"]) for row in edge.plan)
+            typed=any(row["edge"]["driver"]=="opcua" or extended(row["edge"]) for row in edge.plan)
             key="typed_plan" if typed else "linked_plan" if named else "plan"
             for name in ("plan","linked_plan","typed_plan"):
                 if name!=key:
@@ -103,5 +103,6 @@ def worker(db,edge):
         previous=get(db,"worker",{}).get("recovery",{})
         if previous.get("isolated",0)!=recovery["isolated"]:
             log(db,"sensor","Modbus 재시도 제한 · "+str(recovery["isolated"])+"대")
-        put(db,"worker",dict(at=time.time(),recovery=recovery,errors=sorted(edge.errors),polling=edge.poller.stats(),
+        put(db,"worker",dict(at=time.time(),recovery=recovery,
+                             ua=dict(state=edge.ua.report["state"],count=len(edge.ua.report["tags"])),errors=sorted(edge.errors),polling=edge.poller.stats(),
                              revision=edge.config.get("local_revision","")))

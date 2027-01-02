@@ -11,11 +11,11 @@ from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 from pydantic import Field, AwareDatetime
 
-from contracts import Strict
+from contracts import Strict, Sensor
 from server.ingest import Reading, connect, store_message
 from server.remote import Health, exchange
 from server import ha
-from server.registry import admin, log, manage
+from server.registry import admin, log, manage, record, ua_catalog
 from transport import GATEWAY, SITE
 
 inbound = APIRouter(prefix="/api/v1/gateways")
@@ -178,9 +178,10 @@ def heartbeat(gid:str, x_gateway_key:str=Header(default=""), report:QueueReport|
                         AND jsonb_typeof(spec->'edge')='object' AND state IN ('testing','operating')
                         AND (coalesce(spec->'edge'->>'link','')='' OR %s)
                         AND (spec->'edge'->>'driver'!='rtu' OR %s)
+                        AND (spec->'edge'->>'driver'!='opcua' OR %s)
                         AND (%s OR (coalesce(spec->'edge'->>'data_type','uint16')='uint16'
                              AND coalesce(spec->'edge'->>'byte_order','big')='big'))
-                        ORDER BY point_id""",(SITE,gid,report.remote.links is not None,report.remote.rtu,report.remote.typed_modbus)).fetchall()
+                        ORDER BY point_id""",(SITE,gid,report.remote.links is not None,report.remote.rtu,report.remote.ua is not None,report.remote.typed_modbus)).fetchall()
                 return result
     return {"ok":True}
 
@@ -237,3 +238,28 @@ def download_release(gid:str, job:UUID, x_gateway_key:str=Header(default="")):
             raise HTTPException(409,"유효한 업데이트 요청 없음")
         path=release(health.system)
         return dict(data=base64.b64encode(path.read_bytes()).decode(),signature=path.with_suffix(".sig").read_text().strip())
+
+
+class UaBatch(Strict):
+    sensors: list[Sensor] = Field(min_length=1,max_length=100)
+
+
+@manage.get("/gateways/{gid}/opcua")
+def opcua_tags(gid:str,actor=Depends(admin)):
+    with connect() as db:
+        catalog=ua_catalog(db,gid)
+        linked=db.execute("""SELECT point_id,spec->'edge'->>'ua_tag' AS key FROM points
+            WHERE site_id=%s AND spec->>'gateway_id'=%s AND spec->'edge'->>'driver'='opcua'""",
+            (SITE,gid)).fetchall()
+        return dict(**catalog,linked={r["key"]:r["point_id"] for r in linked})
+
+
+@manage.post("/gateways/{gid}/opcua")
+def opcua_register(gid:str,batch:UaBatch,actor=Depends(admin)):
+    with connect() as db:
+        result=[]
+        for spec in batch.sensors:
+            if spec.gateway_id!=gid or not spec.edge or spec.edge.driver!="opcua":
+                raise HTTPException(422,"게이트웨이와 OPC UA 태그를 확인하세요")
+            result.append(record(db,spec,"testing",actor,"OPC UA 태그 등록",True))
+        return result
