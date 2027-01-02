@@ -207,3 +207,16 @@ class Offline(unittest.TestCase):
         self.assertEqual(self.start(self.edge.config).plan,[row])
         self.edge.sync(200,dict(inputs=[]),None,None)
         self.assertEqual(update([])["links"],{})
+
+    def test_pair_opt_in(self):
+        fields=self.status()["fields"]
+        for peer in ("gw-02","gw-01","bad/peer"):
+            with self.assertRaises(ValueError):
+                console.request("/settings",dict(revision="",fields=fields,ha_peer=peer))
+        result=console.request("/settings",dict(revision="",fields=fields,ha_peer="gw-03"))
+        self.assertEqual(result["ha_peer"],"gw-03")
+        self.edge.refresh(self.db)
+        self.assertFalse(self.edge.plan)
+        self.assertEqual(self.edge.health()["ha_peer"],"gw-03")
+        self.assertEqual(self.edge.health()["ha_tcp"],[""])
+        self.assertNotIn("gw-03",json.dumps(console.request("/backup",{})))

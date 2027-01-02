@@ -38,6 +38,8 @@ class Edge:
         self.poller = polling.Poller(self)
         self.probe = None
         self.link_job = None
+        self.ha_role=""
+        self.request_at=None
         self.collected_at=self.sent_at=time.monotonic()
         self.managed=os.getenv("LARIX_MANAGED")=="1"
         self.restarts=int(os.getenv("LARIX_RESTART_COUNT","0")) if self.managed else 0
@@ -83,7 +85,11 @@ class Edge:
 
     def health(self):
         ready=serial_available()
-        return dict(recovery=self.recovery(),link_result=self.link_result(),catalog=link_settings.catalog(self.config),can_probe=True,probe_result=self.probe_result(),typed_modbus=True,rtu=ready,links={k:v["driver"] for k,v in self.config.get("links",{}).items()
+        peer=self.config.get("ha_peer","")
+        tcp=[k for k,v in self.config.get("links",{}).items() if v["driver"]=="modbus"]
+        if self.config.get("modbus"):
+            tcp.append("")
+        return dict(ha_peer=peer,ha_tcp=tcp if peer and time.monotonic()-self.collected_at<20 else [],recovery=self.recovery(),link_result=self.link_result(),catalog=link_settings.catalog(self.config),can_probe=True,probe_result=self.probe_result(),typed_modbus=True,rtu=ready,links={k:v["driver"] for k,v in self.config.get("links",{}).items()
                                     if ready or v["driver"]!="rtu"},integrated=True,inputs=len(self.plan),errors=len(self.errors),
                     ota=self.ota,update_error=self.update_error)
 
@@ -105,9 +111,23 @@ class Edge:
             if self.probe and (reply.get("agent_task") or {}).get("id")!=self.probe["id"]:
                 self.probe=None
             inputs = reply.get("inputs",[])
+            lease=reply.get("ha")
+            peer=self.config.get("ha_peer","")
+            self.ha_role=lease["role"] if lease else ""
+            if lease:
+                if (not peer or lease.get("main") not in (self.gid,peer)
+                        or lease["role"]!="active" or not lease.get("generation")):
+                    inputs=[]
+                else:
+                    inputs=[dict(r,generation=lease["generation"]) for r in inputs
+                            if r["edge"]["driver"]=="modbus"]
+            # Count from request start so a slow response never extends ownership.
+            start=self.request_at if self.request_at is not None else time.monotonic()
+            until=start+(30 if lease or peer else 86400)
             if inputs != self.plan:
+                self.deadline=0
                 self.plan = inputs
-            self.deadline = time.monotonic()+86400
+            self.deadline=until
         if self.db is not None:
             local.heartbeat(self.db,self,code)
         if code != 200:
@@ -226,7 +246,10 @@ class Edge:
         except (TypeError,ValueError,OverflowError):
             self.errors.add(pid)
             value=None
-        return dict(point_id=pid,ts=ts,value=value,quality="good" if value is not None else "comm_error")
+        reading=dict(point_id=pid,ts=ts,value=value,quality="good" if value is not None else "comm_error")
+        if row.get("generation"):
+            reading["_generation"]=row["generation"]
+        return reading
 
     async def cycle(self, box, wait=True):
         await self.poller.reap()
@@ -276,6 +299,9 @@ class Edge:
                 if self.bac:
                     self.bac.close()
                     self.bac=None
+                if cfg.get("ha_peer","")!=self.config.get("ha_peer",""):
+                    self.deadline=0
+                    self.plan=[]
                 self.config=cfg
                 self.due.clear()
                 self.errors.clear()

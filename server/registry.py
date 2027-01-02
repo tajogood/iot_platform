@@ -95,6 +95,17 @@ def record(db,spec,state,actor,reason,create=False):
         "SELECT 1 FROM push_gateways WHERE site_id=%s AND gateway_id=%s",
         (SITE,spec.gateway_id)).fetchone():
         raise HTTPException(422,"등록된 게이트웨이를 선택하세요")
+    if spec.edge and (create or state in ("testing","operating")):
+        pair=db.execute("""SELECT main_id,spare_id FROM gateway_pairs
+            WHERE site_id=%s AND %s IN (main_id,spare_id)""",(SITE,spec.gateway_id)).fetchone()
+        if pair:
+            if spec.gateway_id!=pair["main_id"] or spec.edge.driver!="modbus":
+                raise HTTPException(409,"이중화 중에는 주 게이트웨이에 Modbus TCP 센서만 배정할 수 있습니다")
+            if not db.execute("""SELECT count(*)=2 AS ready FROM push_queue_status
+                    WHERE site_id=%s AND gateway_id=ANY(%s)
+                    AND (body->'remote'->'ha_tcp') ? %s""",
+                    (SITE,[pair["main_id"],pair["spare_id"]],spec.edge.link or "")).fetchone()["ready"]:
+                raise HTTPException(409,"두 게이트웨이에 동일한 장비 ID를 먼저 설정하세요")
     if spec.edge and (spec.edge.data_type!="uint16" or spec.edge.byte_order!="big") and (create or state in ("testing","operating")):
         if not db.execute("""SELECT 1 FROM push_queue_status WHERE site_id=%s AND gateway_id=%s
                            AND body->'remote'->>'typed_modbus'='true'""",(SITE,spec.gateway_id)).fetchone():

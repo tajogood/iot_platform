@@ -191,6 +191,10 @@ def agent_watchdog(db,now):
         else:
             for code in ("agent_modbus","agent_restart"):
                 report(code,False,reason="자동 복구 상태 보고 대상 해제")
+    if offline:
+        for pair in db.execute("""SELECT main_id FROM gateway_pairs WHERE site_id=%s
+                AND holder=spare_id AND expires>clock_timestamp()""",(SITE,)):
+            offline.discard(pair["main_id"])
     return offline
 
 

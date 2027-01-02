@@ -30,7 +30,7 @@ def run(folder):
     with connect() as db:
         if db.execute("SELECT 1 FROM pg_tables WHERE schemaname='public'").fetchone():
             raise RuntimeError("empty test database required")
-        for name in ("device_profiles","profile_devices","points","point_configs","rule_progress","console_users","push_gateways","push_queue_status","agent_jobs","gateway_status","device_history"):
+        for name in ("readings","ingest_messages","rule_inbox","quality_jobs","rollup_jobs","device_profiles","profile_devices","points","point_configs","rule_progress","console_users","push_gateways","push_queue_status","agent_jobs","gateway_status","device_history"):
             db.execute(re.search(r"CREATE TABLE IF NOT EXISTS "+name+r"\s*\(.*?\);",sql,re.S).group())
         db.execute(sql[sql.index("CREATE TABLE IF NOT EXISTS alerts ("):sql.index("ALTER TABLE point_configs ADD COLUMN IF NOT EXISTS maintenance_until")])
         db.execute(sql[sql.index("CREATE TABLE IF NOT EXISTS fleet_groups"):])
@@ -411,6 +411,103 @@ def run(folder):
         assert not send.called
         assert len(db.execute("SELECT 1 FROM notification_jobs WHERE status='cancelled'").fetchall())==6
     print("Gateway outage, restart and Modbus alert deduplication, recovery and notification cancellation passed")
+    ha_flow(c,headers,Path(folder))
+
+
+def ha_flow(c,headers,folder):
+    from gateway.outbox import Outbox,utc
+    from gateway import local
+    from concurrent.futures import ThreadPoolExecutor
+    url="/api/v1/manage/gateways/ha"
+    a,b="gw-02","gw-03"
+    keys={a:"local",b:"third"}
+    def post(gid,op,body):
+        return c.post(f"/api/v1/gateways/{gid}/{op}",headers={"X-Gateway-Key":keys[gid]},json=body)
+    agents={g:Agent(folder,g) for g in keys}
+    for gid in keys:
+        agents[gid].edge=Edge(folder,gid,dict(gid=gid,modbus="127.0.0.1",ha_peer=b if gid==a else a))
+    def beat(gid,pending=0):
+        agent=agents[gid]
+        response=post(gid,"heartbeat",dict(pending=pending,retrying=0,held=0,recovered=0,
+                oldest_s=0,last_ack=None,remote=agent.status()))
+        assert response.status_code==200,response.text
+        agent.edge.sync(200,response.json(),None,agent)
+        return response.json()
+    def manage(op,generation=None,status=200):
+        res=c.post(url,headers=headers,json=dict(main_id=a,spare_id=b,reason="QA",op=op,generation=generation))
+        assert res.status_code==status,res.text
+    def pair():
+        return c.get(url,headers=headers).json()["pairs"][0]
+    def expire():
+        with connect() as db:
+            db.execute("UPDATE gateway_pairs SET expires=clock_timestamp()-interval '1 second'")
+    def batch(gid):
+        edge=agents[gid].edge
+        box=Outbox(folder/(gid+"ha.db"),gid)
+        try:
+            box.add([edge.reading(edge.plan[0],21,utc())])
+            _,raw,_=box.next_due()
+            return json.loads(raw)
+        finally:
+            box.db.close()
+    assert c.get(url).status_code==403
+    with connect() as db:
+        db.execute("UPDATE points SET state='testing' WHERE point_id='site.a.b.temp'")
+    manage("create",status=409)
+    beat(a)
+    beat(b,1)
+    manage("create",status=409)
+    beat(b)
+    manage("create")
+    manage("create",status=409)
+    first=beat(a)
+    assert first["ha"]["role"]=="active" and first["inputs"]
+    assert not beat(b)["inputs"]
+    old=first["ha"]["generation"]
+    boot=agents[a].boot
+    agents[a].boot=str(uuid4())
+    assert not beat(a)["inputs"]
+    agents[a].boot=boot
+    assert beat(a)["ha"]["generation"]==old
+    payload=batch(a)
+    assert payload["generation"]==old and "_generation" not in payload["readings"][0]
+    assert post(a,"readings",payload).status_code==200
+    assert post(a,"readings",payload).status_code==200
+    assert post(a,"readings",dict(payload,generation=None)).status_code==409
+    assert post(b,"readings",dict(payload,gateway_id=b)).status_code==409
+    with connect() as db:
+        assert db.execute("SELECT count(*) n FROM readings").fetchone()["n"]==1
+    box=Outbox(folder/"cached-ha.db",a)
+    local.heartbeat(box.db,agents[a].edge,200)
+    restart=Edge(folder,a,agents[a].edge.config)
+    local.restore(box.db,restart)
+    assert restart.plan==[]
+    box.db.close()
+    expire()
+    assert post(a,"readings",payload).status_code==409
+    second=beat(b)
+    assert second["inputs"]==first["inputs"] and second["ha"]["generation"]!=old
+    assert post(b,"readings",batch(b)).status_code==200
+    assert not beat(a)["inputs"]
+    manage("remove",old,409)
+    current=pair()
+    assert current["holder"]==b and current["switches"]==1
+    manage("remove",current["generation"],409)
+    manage("switch",current["generation"])
+    assert beat(b)["ha"]["role"]=="draining"
+    assert not beat(a)["inputs"]
+    expire()
+    assert beat(a)["ha"]["role"]=="active"
+    assert post(a,"readings",payload).status_code==409
+    expire()
+    with ThreadPoolExecutor(2) as pool:
+        winners=list(pool.map(beat,(a,b)))
+    assert sum(bool(row["inputs"]) for row in winners)==1
+    expire()
+    manage("remove",pair()["generation"])
+    assert "ha" not in beat(a)
+    assert post(a,"readings",payload).status_code==409
+    print("HA fencing, durable generation, concurrent takeover, manual return and removal passed")
 
 
 if __name__=='__main__':

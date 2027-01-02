@@ -82,6 +82,8 @@ def run(box, endpoint, agent, interactive=False):
             result = (agent.edge.probe_result() or agent.edge.link_result()) if agent.edge else None
             if time.monotonic() >= report_at or (result and result["id"]!=reported_result):
                 reported_result = result["id"] if result else None
+                if agent.edge:
+                    agent.edge.request_at=time.monotonic()
                 code, reply = endpoint.post("heartbeat", json.dumps(dict(**box.stats(), remote=agent.status())))
                 if interactive:
                     if code != 200:
@@ -97,6 +99,8 @@ def run(box, endpoint, agent, interactive=False):
                 missed=0 if code==200 else missed+1
                 blocked=code in (401,403,429) or (blocked and code!=200)
                 interval=retry_after(code,missed) if missed else agent.period
+                if agent.edge and (agent.edge.config.get("ha_peer") or agent.edge.ha_role) and code==200:
+                    interval=10
                 report_at = time.monotonic() + (0 if changed else interval)
             if blocked:
                 time.sleep(max(0,report_at-time.monotonic()))

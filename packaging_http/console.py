@@ -32,6 +32,10 @@ def change(db,cfg,body):
     entries=body.get("links",[dict(item,id=name) for name,item in cfg.get("links",{}).items()])
     new=validate(body["fields"],entries)
     links=new["links"]
+    peer=body.get("ha_peer",cfg.get("ha_peer","")).strip()
+    if peer and (not re.fullmatch("[a-z][a-z0-9_-]{1,47}",peer) or peer in (cfg["gid"],"gw-01")):
+        raise ValueError()
+    new["ha_peer"]=peer
     if cfg.get("username") or cfg.get("password"):
         if any(new[k]!=settings(cfg)[k] for k in ("mqtt","mqtt_port")):
             raise ValueError()
@@ -88,7 +92,7 @@ def status(db,cfg):
         queue.append(item)
     events=[dict(r) for r in db.execute("SELECT * FROM local_events ORDER BY rowid DESC LIMIT 100")]
     revision=cfg.get("local_revision","")
-    return dict(gid=cfg["gid"],now=now,version=get(db,"version","—"),worker=worker.get("at"),recovery=worker.get("recovery"),polling=worker.get("polling"),
+    return dict(gid=cfg["gid"],ha_peer=cfg.get("ha_peer",""),now=now,version=get(db,"version","—"),worker=worker.get("at"),recovery=worker.get("recovery"),polling=worker.get("polling"),
                 link=get(db,"heartbeat",{}),sync=plan.get("at"),sensors=sensors,counts=dict(counts),
                 allow_changes=cfg.get("allow_link_changes",False),
                 targets="\n".join(k+"="+v for k,items in cfg.get("approved_tcp",{}).items() for v in items),

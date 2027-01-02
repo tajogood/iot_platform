@@ -223,3 +223,24 @@ class Polling(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(failed,7)
             self.assertEqual(self.edge.recovery()["isolated"],0)
             self.assertEqual(self.edge.recovery()["restored"],1)
+
+    async def test_lease_uses_request_time_and_stops_without_renewal(self):
+        self.edge.config["ha_peer"]="gw-03"
+        self.edge.read_words=Mock(return_value=[25])
+        clock=time.monotonic()
+        self.edge.request_at=clock
+        reply=dict(inputs=[sensor(1)],ha=dict(role="active",generation="first",main="gw-02"))
+        with patch("gateway.edge.time",Mock(monotonic=lambda:clock)),patch("gateway.polling.time",Mock(monotonic=lambda:clock)):
+            clock+=9
+            self.edge.sync(200,reply,None,None)
+            await self.cycle()
+            self.assertEqual(self.box.samples[0]["_generation"],"first")
+            clock+=21
+            self.edge.sync(0,None,None,None)
+            await self.cycle()
+            self.assertEqual(self.edge.read_words.call_count,1)
+            self.edge.request_at=clock
+            self.edge.sync(200,dict(reply,ha=dict(role="standby",main="gw-02")),None,None)
+            await self.cycle()
+            self.assertFalse(self.edge.plan)
+            self.assertEqual(self.edge.read_words.call_count,1)

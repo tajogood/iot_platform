@@ -389,3 +389,14 @@ CREATE TABLE IF NOT EXISTS fleet_runs (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_fleet ON fleet_runs(site_id)
     WHERE state IN ('running','paused','stopping');
+
+CREATE TABLE IF NOT EXISTS gateway_pairs (
+    site_id text NOT NULL, main_id text NOT NULL, spare_id text NOT NULL,
+    holder text NOT NULL, holder_boot uuid, generation uuid NOT NULL DEFAULT gen_random_uuid(),
+    expires timestamptz NOT NULL DEFAULT clock_timestamp()+interval '40 seconds',
+    desired text, switched timestamptz, switches int NOT NULL DEFAULT 0, confirmed boolean NOT NULL DEFAULT false,
+    PRIMARY KEY(site_id,main_id), UNIQUE(site_id,spare_id),
+    FOREIGN KEY(site_id,main_id) REFERENCES push_gateways,
+    FOREIGN KEY(site_id,spare_id) REFERENCES push_gateways,
+    CHECK(main_id<>spare_id AND holder IN (main_id,spare_id))
+);

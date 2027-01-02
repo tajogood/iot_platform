@@ -4,9 +4,9 @@ import {version} from './agentPackages'
 import * as React from 'react'
 import {useEffect,useState} from 'react'
 type Recovery={managed:boolean,restarts:number,last_exit:string,waiting:number,isolated:number,restored:number,reconnections:number}
-type Health={recovery?:Recovery,catalog?:Catalog,can_probe?:boolean,typed_modbus?:boolean,rtu?:boolean,links?:Record<string,string>,integrated?:boolean,inputs?:number,errors?:number,ota?:boolean,update_error?:string,version?:string,system?:string,release?:string,arch?:string,cpu:number|null,memory:number|null,free:number,total:number,uptime:number,period:number,boot:string,can_restart:boolean,events:[number,string][]}
+type Health={ha_peer?:string,recovery?:Recovery,catalog?:Catalog,can_probe?:boolean,typed_modbus?:boolean,rtu?:boolean,links?:Record<string,string>,integrated?:boolean,inputs?:number,errors?:number,ota?:boolean,update_error?:string,version?:string,system?:string,release?:string,arch?:string,cpu:number|null,memory:number|null,free:number,total:number,uptime:number,period:number,boot:string,can_restart:boolean,events:[number,string][]}
 type Job={expires?:string,diagnostic?:SensorProbe|LinkHistory,target?:string,id:string,action:string,status:string,actor:string,reason:string,period:number,previous:number,created:string,finished:string|null}
-type Data={sensors?:SensorProbe[],target?:string,report?:{health?:Health,stale:boolean,received_at:string},jobs:Job[],trial?:boolean,logs?:{kind:string,happened_at:string}[]}
+type Data={paired?:boolean,sensors?:SensorProbe[],target?:string,report?:{health?:Health,stale:boolean,received_at:string},jobs:Job[],trial?:boolean,logs?:{kind:string,happened_at:string}[]}
 const events:Record<string,string>={started:'프로그램 시작',online:'통신 연결',offline:'통신 단절',configured:'설정 적용',settings_error:'설정 적용 오류'}
 const stages:Record<string,string>={failed:'실패',pending:'장비 확인 대기',expired:'확인 시간 초과',applied:'적용 확인',cancelled:'취소'}
 const when=(t:string|number)=>new Date(t).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'})
@@ -85,8 +85,9 @@ export function Remote({gid,api}:{gid:string,api:(path:string,method?:string,bod
     {!data&&!error&&'보고 조회 중…'}
     {data?.trial&&<p>체험판은 실제 장비에 연결되지 않습니다. 등록된 장비의 작업 기록을 확인할 수 있습니다.</p>}
     {gid!=='gw-01'&&(data?.trial||h?.recovery)&&<RecoveryPanel info={data?.trial?example:h!.recovery!} trial={data?.trial} stale={data?.report?.stale}/>}
-    {gid!=='gw-01'&&(data?.trial||h?.can_probe)&&<Probe sensors={data?.sensors||[]} disabled={!!disabled} trial={data?.trial} send={probe}/>}
-    {gid!=='gw-01'&&(data?.trial||h?.integrated)&&<LinkSettings key={h?.catalog?.revision} catalog={h?.catalog}
+    {data?.paired&&<p>이중화 사용 중 · 개별 통신 진단과 원격 연결 변경은 이중화를 해제한 뒤 사용할 수 있습니다.</p>}
+    {!data?.paired&&gid!=='gw-01'&&(data?.trial||h?.can_probe)&&<Probe sensors={data?.sensors||[]} disabled={!!disabled} trial={data?.trial} send={probe}/>}
+    {!data?.paired&&gid!=='gw-01'&&(data?.trial||h?.integrated)&&<LinkSettings key={h?.catalog?.revision} catalog={h?.catalog}
       sensors={data?.sensors||[]} trial={data?.trial} disabled={!!disabled} send={change}/>}
     {h?.integrated&&!h.can_probe&&<p>원격 통신 진단은 통합 에이전트 v1.8 이상에서 지원합니다.</p>}
     {data&&!data.trial&&!h&&<p>장비 상태 보고 대기 · 수집기 또는 HTTP 전송 프로그램을 연결하면 자원 사용량과 설정이 표시됩니다.</p>}
@@ -105,7 +106,7 @@ export function Remote({gid,api}:{gid:string,api:(path:string,method?:string,bod
       </div>}
       <div className="teamRoles"><div>CPU<b>{h.cpu==null?'측정 대기':h.cpu+'%'}</b></div><div>메모리<b>{h.memory==null?'미지원':h.memory+'%'}</b></div>
       <div>디스크 여유<b>{gb(h.free)} / {gb(h.total)} GiB</b></div></div>
-      <div className="alert-tools">상태 보고 주기 · 현재 {h.period}초
+      <div className="alert-tools">상태 보고 주기 · {h.ha_peer?'이중화 10초 / 해제 후 ':'현재 '}{h.period}초
         {[10,30,60].map(n=><button key={n} disabled={disabled||n===h.period} onClick={()=>void submit(n)}>{n}초</button>)}
         <button disabled={disabled||!h.can_restart} onClick={()=>void submit(h.period,true)}>프로그램 재시작</button>
       </div>
@@ -119,7 +120,7 @@ export function Remote({gid,api}:{gid:string,api:(path:string,method?:string,bod
     <b>원격 작업 이력 · 이전 설정 복원</b>
     {data?.jobs.map(j=><div className="outputLine" key={j.id}>
       <div>{when(j.created)} · {j.actor} · {j.action==='link'?'통신 설정':j.action==='probe'?'통신 진단':j.action==='update'?'업데이트 v'+j.target:j.action==='restart'?'재시작':j.previous+'초 → '+j.period+'초'} · {j.action==='probe'&&j.status==='applied'?'진단 완료':stages[j.status]}<br/>{j.diagnostic&&('before' in j.diagnostic?<LinkRecord entry={j.diagnostic}/>:<ProbeSummary sensor={j.diagnostic}/>)}{j.reason} {j.finished&&when(j.finished)}{j.status==='pending'&&j.expires&&' · 만료 '+when(j.expires)}</div>
-      {j.status==='applied'&&j.diagnostic&&'before' in j.diagnostic&&h?.catalog&&j.diagnostic.applied_revision===h.catalog.revision&&
+      {!data?.paired&&j.status==='applied'&&j.diagnostic&&'before' in j.diagnostic&&h?.catalog&&j.diagnostic.applied_revision===h.catalog.revision&&
         <button disabled={disabled} onClick={()=>{const d=j.diagnostic as LinkHistory;void change(d.link,d.before)}}>이전 통신 설정 복원</button>}
       {j.action==='configure' &&j.status==='applied'&&<button disabled={disabled||h?.period===j.previous} onClick={()=>void submit(j.previous)}>{j.previous}초로 복원</button>}
     </div>)}

@@ -81,6 +81,12 @@ class Outbox:
             if not 1 <= len(readings) <= 100:
                 raise ValueError("HTTP 묶음은 1~100개입니다")
             body = dict(message_id=mid, gateway_id=self.http_gateway, readings=readings)
+            if any("_generation" in r for r in readings):
+                generations={r.get("_generation") for r in readings}
+                if len(generations)!=1 or None in generations:
+                    raise ValueError("수집 권한이 서로 다른 데이터입니다")
+                body["generation"]=generations.pop()
+                body["readings"]=[{k:v for k,v in r.items() if k!="_generation"} for r in readings]
         else:
             body = dict(schema_version=1, gateway_id=GATEWAY, message_id=mid,
                         sent_at=utc(), readings=readings)

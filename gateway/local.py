@@ -54,7 +54,7 @@ def restore(db,edge):
     plan=cached_plan(db)
     left=plan.get("at",0)+86400-time.time()
     with db:
-        if 0<left<=86400 and plan.get("owner")==identity(edge.config):
+        if not edge.config.get("ha_peer") and not plan.get("ha") and 0<left<=86400 and plan.get("owner")==identity(edge.config):
             edge.plan=plan["rows"]
             edge.deadline=time.monotonic()+left
         else:
@@ -86,12 +86,15 @@ def heartbeat(db,edge,code):
             for name in ("plan","linked_plan","typed_plan"):
                 if name!=key:
                     put(db,name,{})
-            put(db,key,dict(at=now,owner=identity(edge.config),rows=edge.plan))
+            paired=bool(edge.ha_role or edge.config.get("ha_peer"))
+            put(db,key,dict(at=0 if paired else now,owner=identity(edge.config),rows=edge.plan,ha=paired))
+            if old.get("role","")!=edge.ha_role:
+                log(db,"service","이중화 역할 · "+(edge.ha_role or "해제"))
         elif code in (401,403):
             put(db,"plan",{})
             put(db,"linked_plan",{})
             put(db,"typed_plan",{})
-        put(db,"heartbeat",dict(at=now,code=code))
+        put(db,"heartbeat",dict(at=now,code=code,role=edge.ha_role))
 
 
 def worker(db,edge):

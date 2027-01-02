@@ -66,6 +66,8 @@ class Recovery(Strict):
 
 
 class Health(Strict):
+    ha_peer: str = Field(default="",pattern=r"^([a-z][a-z0-9_-]{1,47})?$")
+    ha_tcp: list[LinkID] = Field(default_factory=list,max_length=65)
     recovery: Recovery | None = None
     catalog: Catalog | None = None
     link_result: LinkResult | None = None
@@ -211,7 +213,9 @@ def detail(gid:str,response:Response):
         from server.releases import available
         target=available(Health.model_validate(row["health"])) if row and row["health"] and gid!=GATEWAY else None
         sensors=candidates(db,gid) if row and (row["health"] or {}).get("can_probe") and gid!=GATEWAY else []
-        return dict(report=row,jobs=jobs,target=target,sensors=sensors)
+        paired=bool(db.execute("SELECT 1 FROM gateway_pairs WHERE site_id=%s AND %s IN (main_id,spare_id)",
+                               (SITE,gid)).fetchone())
+        return dict(report=row,jobs=jobs,target=target,sensors=sensors,paired=paired)
 
 
 @manage.post("/gateways/{gid}/remote")
@@ -232,6 +236,9 @@ def enqueue(db,gid,item,actor):
     if health.boot!=item.boot or health.period!=item.previous:
         raise HTTPException(409,"장비 상태가 변경되었습니다. 다시 조회하세요.")
     diagnostic=None
+    if item.action in ("probe","link") and db.execute(
+            "SELECT 1 FROM gateway_pairs WHERE site_id=%s AND %s IN (main_id,spare_id)",(SITE,gid)).fetchone():
+        raise HTTPException(409,"이중화 중에는 개별 통신 진단과 연결 변경이 제한됩니다")
     if item.action=="link":
         change=item.change
         line=health.catalog.rows.get(change.link) if change and health.catalog else None
