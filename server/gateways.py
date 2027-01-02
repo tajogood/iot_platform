@@ -263,3 +263,70 @@ def opcua_register(gid:str,batch:UaBatch,actor=Depends(admin)):
                 raise HTTPException(422,"게이트웨이와 OPC UA 태그를 확인하세요")
             result.append(record(db,spec,"testing",actor,"OPC UA 태그 등록",True))
         return result
+
+
+class Commission(Strict):
+    boot: UUID
+    sensor: Sensor
+
+
+def reported_links(db,gid):
+    row=db.execute("""SELECT g.enabled,q.body->'remote' AS health,q.received_at,
+            q.received_at > clock_timestamp()-interval '125 seconds' AS fresh
+        FROM push_gateways g LEFT JOIN push_queue_status q USING(site_id,gateway_id)
+        WHERE g.site_id=%s AND g.gateway_id=%s""",(SITE,gid)).fetchone()
+    if not row:
+        raise HTTPException(404,"게이트웨이를 찾을 수 없습니다")
+    health=row["health"] or {}
+    if not row["enabled"] or not row["fresh"] or not health.get("integrated"):
+        raise HTTPException(409,"통합 게이트웨이의 최근 125초 이내 상태 보고가 필요합니다")
+    return dict(boot=health["boot"],reported=row["received_at"],links=health.get("links") or {},
+                typed=health.get("typed_modbus",False))
+
+
+def linked_points(db,gid):
+    return db.execute("""SELECT p.point_id,p.name,p.state,p.spec->'edge' AS edge,
+                p.spec->>'unit' AS unit,r.ts,r.quality,r.value,
+                r.ts>=clock_timestamp()-greatest(15,3*(p.spec->>'interval_s')::int)*interval '1 second' AS recent
+            FROM points p LEFT JOIN LATERAL (
+                SELECT ts,quality,value FROM readings WHERE site_id=p.site_id AND point_id=p.point_id
+                ORDER BY ts DESC LIMIT 1) r ON true
+            WHERE p.site_id=%s AND p.spec->>'gateway_id'=%s AND p.spec->'edge'->>'link'<>''
+            ORDER BY r.ts DESC NULLS LAST,p.point_id""",(SITE,gid)).fetchall()
+
+
+@manage.get("/gateways/{gid}/commission")
+def commissioning(gid:str):
+    with connect() as db:
+        return dict(**reported_links(db,gid),points=linked_points(db,gid))
+
+
+def address_range(edge):
+    from gateway.registers import width
+    channel=edge["channel"]
+    count=1 if edge["driver"]=="bacnet" else width(edge.get("data_type","uint16"),edge.get("byte_order","big"),channel)
+    return range(channel,channel+count)
+
+
+@manage.post("/gateways/{gid}/commission")
+def commission(gid:str,item:Commission,actor=Depends(admin)):
+    spec=item.sensor
+    edge=spec.edge
+    if not edge or not edge.link or spec.gateway_id!=gid or edge.driver not in ("modbus","rtu","bacnet"):
+        raise HTTPException(422,"현장 장비를 선택하세요")
+    with connect() as db:
+        db.execute("SELECT pg_advisory_xact_lock(317001)")
+        db.execute("SELECT gateway_id FROM push_gateways WHERE site_id=%s AND gateway_id=%s FOR UPDATE",(SITE,gid))
+        current=reported_links(db,gid)
+        if current["boot"]!=str(item.boot) or current["links"].get(edge.link)!=edge.driver:
+            raise HTTPException(409,"장비 설정이 변경되었습니다. 장비를 다시 탐색하세요")
+        wanted=address_range(edge.model_dump())
+        for point in linked_points(db,gid):
+            old=point["edge"]
+            if old["link"]!=edge.link or old["driver"]!=edge.driver:
+                continue
+            if edge.driver!="bacnet" and (edge.device,edge.function)!=(old.get("device",1),old.get("function",4)):
+                continue
+            if set(wanted).intersection(address_range(old)):
+                raise HTTPException(409,"이미 배정된 주소입니다 · "+point["point_id"])
+        return record(db,spec,"testing",actor,"장비 탐색 마법사에서 시험 등록",True)

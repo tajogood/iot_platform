@@ -413,6 +413,51 @@ def run(folder):
     print("Gateway outage, restart and Modbus alert deduplication, recovery and notification cancellation passed")
     ha_flow(c,headers,Path(folder))
     asyncio.run(ua_flow(c,headers,Path(folder)))
+    commission_flow(c,headers,Path(folder))
+
+
+def commission_flow(c,headers,folder):
+    from gateway.outbox import utc
+    agent=Agent(folder,"gw-02")
+    agent.edge=Edge(folder,"gw-02",dict(links=dict(meter=dict(driver="modbus"),air=dict(driver="bacnet"),
+                                                   bus=dict(driver="rtu"))))
+    url="/api/v1/manage/gateways/gw-02/commission"
+    def send(action,body):
+        res=c.post("/api/v1/gateways/gw-02/"+action,headers={"X-Gateway-Key":"local"},json=body)
+        assert res.status_code==200,res.text
+        return res.json()
+    def beat():
+        return send("heartbeat",dict(pending=0,retrying=0,held=0,recovered=0,oldest_s=0,last_ack=None,remote=agent.status()))
+    assert c.get(url).status_code==403
+    assert c.get(url,headers=headers).status_code==409
+    beat()
+    info=c.get(url,headers=headers).json()
+    assert info["links"]==dict(meter="modbus",air="bacnet",bus="rtu"),info
+    def register(key,expected,boot=agent.boot,**edge):
+        spec=dict(point_id="qa.lab.line."+key,name="wizard "+key,source="push",unit="count",
+                  gateway_id="gw-02",address=0,edge=edge)
+        res=c.post(url,headers=headers,json=dict(boot=boot,sensor=spec))
+        assert res.status_code==expected,res.text
+        if expected==200:
+            assert res.json()["state"]=="testing"
+    register("bad",409,driver="modbus",link="air")
+    register("reboot",409,str(uuid4()),driver="modbus",link="meter")
+    register("power",200,driver="modbus",link="meter",channel=10,data_type="float32")
+    register("overlap",409,driver="modbus",link="meter",channel=11)
+    register("rtu",200,driver="rtu",link="bus",channel=11,device=2,function=3)
+    register("air",200,driver="bacnet",link="air",channel=11)
+    register("duplicate",409,driver="bacnet",link="air",channel=11,device=5)
+    assert len([r for r in beat()["inputs"] if r["point_id"].startswith("qa.lab.line.")])==3
+    send("readings",dict(message_id=str(uuid4()),readings=[
+        dict(point_id="qa.lab.line.power",value=0,quality="good",ts=utc()),
+        dict(point_id="qa.lab.line.air",value=None,quality="comm_error",ts=utc())]))
+    points={p["point_id"]:p for p in c.get(url,headers=headers).json()["points"]}
+    assert points["qa.lab.line.power"]["recent"] and points["qa.lab.line.power"]["value"]==0
+    assert points["qa.lab.line.air"]["quality"]=="comm_error"
+    with connect() as db:
+        db.execute("UPDATE push_queue_status SET received_at=received_at-interval '200 seconds'")
+    register("late",409,driver="modbus",link="meter",channel=90)
+    print("Commissioning, freshness, address overlap, plan delivery and first reading passed")
 
 
 async def ua_flow(c,headers,folder):
