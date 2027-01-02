@@ -10,7 +10,7 @@ import time
 from uuid import UUID, uuid4
 
 
-VERSION = "1.8.0"
+VERSION = "1.9.0"
 
 
 def os_release():
@@ -86,6 +86,10 @@ class Agent:
                     not 0 < task["expires"]-time.time() <= 155):
                 return False
             action = task["action"]
+            if action=="link" and self.edge:
+                self.seen[cid]=task["expires"]
+                self.edge.link_job=dict(task)
+                return False
             if action=="probe" and self.edge:
                 self.seen[cid]=task["expires"]
                 self.edge.queue_probe(task)

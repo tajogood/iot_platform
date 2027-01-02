@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -101,6 +102,45 @@ class Offline(unittest.TestCase):
         self.assertEqual(self.edge.config["password"],self.cfg["password"])
         with self.assertRaises(ValueError):
             console.request("/settings",request)
+
+    def test_authorized_link_change_and_local_override(self):
+        self.assertIsNone(self.edge.health()["catalog"])
+        body=dict(revision="",fields=self.status()["fields"],allow_changes=True,
+                  links=[dict(id="bus",driver="rtu",path="COM1" if os.name=="nt" else "/dev/ttyUSB1",
+                              baud=9600,parity="N",stop=1)])
+        for value in ("bad=127.0.0.1:502","=example.org:502","=127.0.0.1:65536","=0.0.0.0:502"):
+            with self.assertRaises(ValueError):
+                console.request("/settings",dict(body,targets=value))
+        state=console.request("/settings",dict(body,targets="=127.0.0.1:1502"))
+        self.edge.refresh(self.db)
+        catalog=self.edge.health()["catalog"]
+        self.assertEqual(catalog["rows"][""]["allowed"],["127.0.0.1:1502","127.0.0.1:502"])
+        for secret in ("COM1","/dev","private-token","private-password"):
+            self.assertNotIn(secret,str(catalog))
+        spec=dict(driver="rtu",link="bus",device=1,channel=0,multiplier=1)
+        self.edge.plan=[dict(point_id="temp",edge=spec,seconds=30)]
+        def check_job(before,after,read):
+            self.edge.due={"temp":time.monotonic()+600}
+            self.edge.link_job=dict(id="job",expires=time.time()+60,link="bus",before=before,
+                after=after,revision=self.edge.config["local_revision"],specs={"temp":spec})
+            with patch.object(self.edge,"read_words",side_effect=read):
+                asyncio.run(self.edge.cycle(self.box))
+            return self.edge.link_result()["code"]
+        def read(spec,count,cfg):
+            self.assertEqual(cfg["links"]["bus"]["baud"],19200)
+            return [1]
+        self.assertEqual(check_job("9600/N/1","19200/E/2",read),"ok")
+        self.assertEqual(console.profile()["links"]["bus"]["parity"],"E")
+        with self.assertRaises(ValueError):
+            console.request("/settings",dict(body,revision=state["revision"]))
+        def override(*args):
+            state=self.status()
+            console.request("/settings",dict(body,revision=state["revision"],allow_changes=False))
+            return [1]
+        self.assertEqual(check_job("19200/E/2","38400/N/1",override),"changed")
+        self.edge.refresh(self.db)
+        self.assertIsNone(self.edge.health()["catalog"])
+        self.assertEqual(console.profile()["links"]["bus"]["baud"],9600)
 
     def test_local_http(self):
         import threading

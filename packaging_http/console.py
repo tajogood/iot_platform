@@ -32,6 +32,7 @@ def settings(cfg):
 
 
 def change(db,cfg,body):
+    from gateway.link_settings import policy
     if body["revision"]!=cfg.get("local_revision",""):
         raise ValueError()
     new={k:str(body["fields"][k]).strip() for k in FIELDS}
@@ -78,6 +79,16 @@ def change(db,cfg,body):
             raise ValueError()
         links[name]=dict(driver=driver,host=str(host),port=port)
     new["links"]=links
+    new["allow_link_changes"]=body.get("allow_changes") is True
+    approved=policy(new,body.get("targets","")) if new["allow_link_changes"] else {}
+    for name,values in approved.items():
+        item=links[name] if name else dict(host=new["modbus"],port=new["modbus_port"])
+        current=f"{item['host']}:{item['port']}"
+        if current not in values:
+            values.append(current)
+        if len(values)>16:
+            raise ValueError()
+    new["approved_tcp"]=approved
     rev=secrets.token_hex(12)
     with db:
         db.execute("BEGIN IMMEDIATE")
@@ -123,6 +134,8 @@ def status(db,cfg):
     revision=cfg.get("local_revision","")
     return dict(gid=cfg["gid"],now=now,version=get(db,"version","—"),worker=worker.get("at"),polling=worker.get("polling"),
                 link=get(db,"heartbeat",{}),sync=plan.get("at"),sensors=sensors,counts=dict(counts),
+                allow_changes=cfg.get("allow_link_changes",False),
+                targets="\n".join(k+"="+v for k,items in cfg.get("approved_tcp",{}).items() for v in items),
                 queue=queue,events=events,links=cfg.get("links",{}),fields=settings(cfg),revision=revision,
                 applied=worker.get("revision","")==revision,locked=bool(cfg.get("username") or cfg.get("password")))
 
@@ -172,7 +185,7 @@ class Console(BaseHTTPRequestHandler):
             return self.reply(403,dict(error="세션이 유효하지 않습니다. 현장 콘솔을 다시 여세요."))
         try:
             size=int(self.headers.get("Content-Length","0"))
-            if not 0<size<8192:
+            if not 0<size<98304:
                 raise ValueError()
             self.reply(200,request(self.path,json.loads(self.rfile.read(size))))
         except (KeyError,ValueError,TypeError):

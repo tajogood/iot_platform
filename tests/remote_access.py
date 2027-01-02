@@ -197,6 +197,56 @@ def run(folder):
         with connect() as db:
             db.execute("UPDATE agent_jobs SET expires=clock_timestamp()-interval '1 second' WHERE status='pending'")
         assert exchange() is None and remote()["jobs"][0]["status"]=="expired"
+        from gateway import local
+        from gateway.outbox import Outbox
+        def change(target,rev):
+            return c.post(path,headers=headers,json=dict(action="link",reason="switch",
+                period=agent.period,previous=agent.period,boot=agent.boot,
+                change=dict(link="",revision=rev,after=target)))
+        rev="a"*24
+        old="127.0.0.1:502"
+        target="127.0.0.1:"+str(device.server_address[1])
+        assert change(target,rev).status_code==409
+        edge.folder=Path(folder)/"state"
+        edge.folder.mkdir(exist_ok=True)
+        edge.config=dict(modbus="127.0.0.1",modbus_port=502,local_revision=rev,
+                         allow_link_changes=True,approved_tcp={"":[old,target]},password="keep-local")
+        profile_file=Path(folder)/"site.json"
+        profile_file.write_text(json.dumps(edge.config))
+        box=Outbox(edge.folder/"settings.db","gw-02")
+        with box.db:
+            local.put(box.db,"revision",rev)
+        del edge.read_words
+        exchange()
+        assert "keep-local" not in str(remote())
+        assert change("127.0.0.1:9999",rev).status_code==409
+        assert change(target,"b"*24).status_code==409
+        assert change(target,rev).status_code==200
+        task=exchange()
+        assert task["action"]=="link" and exchange()==task
+        thread=threading.Thread(target=device.handle_request,daemon=True)
+        thread.start()
+        asyncio.run(edge.cycle(box))
+        thread.join(3)
+        assert edge.link_result()["code"]=="ok",edge.link_result()
+        assert edge.config==json.loads(profile_file.read_text()) and edge.config["modbus_port"]==device.server_address[1]
+        assert exchange() is None and remote()["jobs"][0]["status"]=="applied"
+        rev=edge.config["local_revision"]
+        assert change(old,rev).status_code==200
+        exchange()
+        edge.due={r["point_id"]:time.monotonic()+600 for r in edge.plan}
+        edge.read_words=Mock(side_effect=TimeoutError())
+        asyncio.run(edge.cycle(box))
+        assert exchange() is None and remote()["jobs"][0]["status"]=="failed"
+        assert json.loads(profile_file.read_text())==edge.config and edge.config["local_revision"]==rev
+        assert change(old,rev).status_code==200
+        exchange()
+        edge.read_words=Mock(return_value=[25])
+        asyncio.run(edge.cycle(box))
+        assert exchange() is None and remote()["jobs"][0]["status"]=="applied"
+        assert edge.config["modbus_port"]==502
+        box.db.close()
+        print("Remote link TCP preflight, stale revision, allowlist, timeout and restore passed")
         agent.edge=None
     print("Remote probe TCP read, duplicate delivery, timeout and revision guard passed")
     with connect() as db:

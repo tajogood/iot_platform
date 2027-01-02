@@ -163,7 +163,7 @@ def heartbeat(gid:str, x_gateway_key:str=Header(default=""), report:QueueReport|
             db.execute("""INSERT INTO push_queue_status(site_id,gateway_id,body)
                 VALUES(%s,%s,%s) ON CONFLICT(site_id,gateway_id) DO UPDATE
                 SET body=excluded.body,received_at=clock_timestamp()""",
-                (SITE,gid,Jsonb(report.model_dump(mode="json",exclude={"remote":{"probe_result"}}))))
+                (SITE,gid,Jsonb(report.model_dump(mode="json",exclude={"remote":{"probe_result","link_result"}}))))
             if report.remote:
                 result={"ok":True,"agent_task":exchange(db,gid,report.remote)}
                 if report.remote.integrated:

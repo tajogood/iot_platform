@@ -1,4 +1,4 @@
-"""Site-local read-only drivers. The platform never supplies a network address."""
+"""Site-local read-only drivers. Remote changes require a local policy."""
 import asyncio
 import json
 import logging
@@ -9,7 +9,7 @@ from queue import Queue, Empty
 import threading
 import time
 
-from gateway import local, registers, polling
+from gateway import link_settings, local, registers, polling
 from gateway.outbox import Outbox, utc
 
 
@@ -37,6 +37,11 @@ class Edge:
         self.due = {}
         self.poller = polling.Poller(self)
         self.probe = None
+        self.link_job = None
+
+    def link_result(self):
+        job=self.link_job
+        return job.get("result") if job and time.time()<job["expires"] else None
 
     def queue_probe(self,task):
         # Only the current plan supplies the actual read parameters.
@@ -52,11 +57,14 @@ class Edge:
 
     def health(self):
         ready=serial_available()
-        return dict(can_probe=True,probe_result=self.probe_result(),typed_modbus=True,rtu=ready,links={k:v["driver"] for k,v in self.config.get("links",{}).items()
+        return dict(link_result=self.link_result(),catalog=link_settings.catalog(self.config),can_probe=True,probe_result=self.probe_result(),typed_modbus=True,rtu=ready,links={k:v["driver"] for k,v in self.config.get("links",{}).items()
                                     if ready or v["driver"]!="rtu"},integrated=True,inputs=len(self.plan),errors=len(self.errors),
                     ota=self.ota,update_error=self.update_error)
 
     def sync(self, code, reply, endpoint, agent):
+        if code in (401,403) or (code==200 and self.link_job and
+                                  (reply.get("agent_task") or {}).get("id")!=self.link_job["id"]):
+            self.link_job=None
         if code in (401,403):
             self.probe = None
             self.plan = []
@@ -193,6 +201,7 @@ class Edge:
             same={r["point_id"] for r in plan if previous.get(r["point_id"])==r}
             self.errors.intersection_update(same)
             self.due={k:v for k,v in self.due.items() if k in same}
+        link_settings.schedule(self,box,plan)
         self.poller.dispatch(box,plan)
         if wait:
             await self.poller.reap(True)

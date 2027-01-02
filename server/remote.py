@@ -2,7 +2,8 @@
 from typing import Annotated, Literal
 from uuid import UUID
 from fastapi import Depends, HTTPException, Response
-from pydantic import Field, StrictBool
+from pydantic import Field, StrictBool, model_validator
+from gateway.link_settings import valid
 from psycopg.types.json import Jsonb
 from gateway.registers import decode
 from contracts import Strict
@@ -19,7 +20,44 @@ class ProbeResult(Strict):
     exception: int | None = Field(default=None,ge=1,le=255)
 
 
+LinkID=Annotated[str,Field(pattern=r"^([a-z][a-z0-9_-]{0,31})?$")]
+Revision=Annotated[str,Field(pattern=r"^[a-f0-9]{24}$")]
+Setting=Annotated[str,Field(min_length=1,max_length=21)]
+
+
+class Link(Strict):
+    driver: Literal["rtu","modbus"]
+    current: Setting
+    allowed: list[Setting] = Field(max_length=16)
+
+    @model_validator(mode="after")
+    def validate_settings(self):
+        data=self.model_dump()
+        if ((self.driver=="rtu" and self.allowed)
+                or not all(valid(data,v) for v in [self.current,*self.allowed])):
+            raise ValueError("Invalid line settings")
+        return self
+
+
+class Catalog(Strict):
+    revision: Revision
+    rows: dict[LinkID,Link] = Field(max_length=65)
+
+
+class Change(Strict):
+    link: LinkID
+    revision: Revision
+    after: Setting
+
+
+class LinkResult(Strict):
+    id: UUID
+    code: Literal["ok","read","save","changed"]
+
+
 class Health(Strict):
+    catalog: Catalog | None = None
+    link_result: LinkResult | None = None
     can_probe: StrictBool = False
     probe_result: ProbeResult | None = None
     links: dict[Annotated[str,Field(pattern=r"^[a-z][a-z0-9_-]{0,31}$")],Literal["modbus","bacnet","rtu"]] | None = Field(default=None,max_length=64)
@@ -47,7 +85,8 @@ class Health(Strict):
 
 
 class Task(Strict):
-    action: Literal["configure","restart","update","probe"]
+    action: Literal["configure","restart","update","probe","link"]
+    change: Change | None = None
     point_id: str | None = Field(default=None,min_length=1,max_length=150)
     revision: int | None = Field(default=None,ge=1)
     target: str | None = Field(default=None,pattern=r"^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$")
@@ -93,19 +132,51 @@ def probe_exchange(db,gid,health):
         (status,Jsonb(dict(snap,result=report)),job["id"]))
 
 
+def affected(db,gid,key,driver):
+    return {r["point_id"]:r["edge"] for r in candidates(db,gid)
+            if r["edge"]["driver"]==driver and r["edge"].get("link","")==key}
+
+
+def link_exchange(db,gid,health):
+    job=db.execute("""SELECT id,boot,diagnostic,extract(epoch FROM expires)::float8 AS expires
+        FROM agent_jobs WHERE site_id=%s AND gateway_id=%s AND action='link'
+        AND status='pending' AND expires>clock_timestamp() FOR UPDATE""",(SITE,gid)).fetchone()
+    if not job:
+        return
+    snap=job["diagnostic"]
+    data=health.catalog
+    row=data.rows.get(snap["link"]) if data and health.integrated and health.boot==job["boot"] else None
+    result=health.link_result
+    status="cancelled"
+    if row and row.driver==snap["driver"]:
+        if result and result.id==job["id"]:
+            snap["code"]=result.code
+            if result.code!="ok":
+                status="failed"
+            elif data.revision!=snap["revision"] and row.current==snap["after"]:
+                status="applied"
+                snap["applied_revision"]=data.revision
+        elif (data.revision==snap["revision"] and row.current==snap["before"]
+              and valid(row.model_dump(),snap["after"])
+              and affected(db,gid,snap["link"],row.driver)==snap["specs"]):
+            return dict(action="link",id=str(job["id"]),boot=str(job["boot"]),expires=job["expires"],**snap)
+    db.execute("""UPDATE agent_jobs SET status=%s,finished=clock_timestamp(),diagnostic=%s
+        WHERE id=%s AND status='pending'""",(status,Jsonb(snap),job["id"]))
+
+
 def exchange(db,gid,health):
     if gid!=GATEWAY:
-        probe=probe_exchange(db,gid,health)
-        if probe:
-            return probe
+        task=link_exchange(db,gid,health) or probe_exchange(db,gid,health)
+        if task:
+            return task
     if health.applied:
         db.execute("""UPDATE agent_jobs SET status='applied',finished=clock_timestamp()
             WHERE site_id=%s AND gateway_id=%s AND id=%s AND status='pending' AND period=%s
-            AND action!='probe' AND (action='configure' OR boot<>%s) AND (action!='update' OR target=%s)""",
+            AND action NOT IN ('probe','link') AND (action='configure' OR boot<>%s) AND (action!='update' OR target=%s)""",
                    (SITE,gid,health.applied,health.period,health.boot,health.version))
     row=db.execute("""SELECT id,action,boot,period,target,extract(epoch FROM expires)::float8 AS expires
         FROM agent_jobs WHERE site_id=%s AND gateway_id=%s AND status='pending'
-        AND action!='probe' AND boot=%s AND expires>clock_timestamp() ORDER BY created DESC LIMIT 1""",
+        AND action NOT IN ('probe','link') AND boot=%s AND expires>clock_timestamp() ORDER BY created DESC LIMIT 1""",
         (SITE,gid,health.boot)).fetchone()
     if row and (row["action"]!="restart" or health.can_restart):
         return dict(row,id=str(row["id"]),boot=str(row["boot"]))
@@ -146,7 +217,22 @@ def issue(gid:str,item:Task,actor=Depends(admin)):
         if health.boot!=item.boot or health.period!=item.previous:
             raise HTTPException(409,"장비 상태가 변경되었습니다. 다시 조회하세요.")
         diagnostic=None
-        if item.action=="probe":
+        if item.action=="link":
+            change=item.change
+            line=health.catalog.rows.get(change.link) if change and health.catalog else None
+            if (gid==GATEWAY or not line or not health.integrated or not item.reason.strip()
+                    or item.target is not None or item.period!=health.period or item.point_id is not None
+                    or item.revision is not None or health.catalog.revision!=change.revision
+                    or line.current==change.after or not valid(line.model_dump(),change.after)
+                    or (line.driver=="rtu" and not health.rtu)):
+                raise HTTPException(409,"현장 허용 목록과 최신 설정을 확인하세요")
+            specs=affected(db,gid,change.link,line.driver)
+            if not specs:
+                raise HTTPException(409,"연결된 시험·운영 센서가 필요합니다")
+            diagnostic=Jsonb(dict(**change.model_dump(),before=line.current,driver=line.driver,specs=specs))
+        elif item.change is not None:
+            raise HTTPException(422,"통신 설정 작업만 변경값을 지정할 수 있습니다")
+        elif item.action=="probe":
             if (gid==GATEWAY or not health.integrated or not health.can_probe or not item.point_id
                     or item.period!=health.period or item.target is not None):
                 raise HTTPException(409,"통합 에이전트 v1.8 이상과 진단 대상 센서를 확인하세요")
