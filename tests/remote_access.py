@@ -41,6 +41,7 @@ def run(folder):
             db.execute(stmt)
         db.execute("""INSERT INTO push_gateways(site_id,gateway_id,name,location,token_digest,timeout_s)
                    VALUES (%s,'gw-02','Test','',%s,180)""",(SITE,digest('local')))
+    from server import monitor
     app=FastAPI()
     app.include_router(manage)
     app.include_router(inbound)
@@ -458,6 +459,18 @@ def commission_flow(c,headers,folder):
         db.execute("UPDATE push_queue_status SET received_at=received_at-interval '200 seconds'")
     register("late",409,driver="modbus",link="meter",channel=90)
     print("Commissioning, freshness, address overlap, plan delivery and first reading passed")
+    with connect() as db:
+        sql=Path("db/init.sql").read_text()
+        db.execute(re.search(r"CREATE TABLE IF NOT EXISTS live_quality_limits\s*\(.*?\);",sql,re.S).group())
+        db.execute("UPDATE points SET state='operating' WHERE point_id='qa.lab.line.power'")
+    url="/api/v1/manage/sensors/live-quality"
+    assert c.get(url).status_code==403
+    report=c.get(url,headers=headers).json()
+    power=next(p for p in report["points"] if p["point_id"]=="qa.lab.line.power")
+    assert power["link"]=="meter" and power["driver"]=="modbus"
+    assert power["samples"][0]["received_at"] and power["samples"][0]["value"]==0
+    assert report["gateways"]["gw-02"]["pending"]==0
+    print("Live quality transport timestamps, device mapping and queue status passed")
 
 
 async def ua_flow(c,headers,folder):

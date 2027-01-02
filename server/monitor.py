@@ -157,6 +157,7 @@ def live_quality(response: Response):
               coalesce(p.spec->>'gateway_id','gw-01') AS gateway,
               CASE WHEN p.source='contact' THEN 60 ELSE (p.spec->>'interval_s')::int END AS period,c.effective_at AS since,
               p.spec->'low' AS low,p.spec->'high' AS high,p.spec->'max_change' AS jump,
+              p.spec->'edge'->>'link' AS link,p.spec->'edge'->>'driver' AS driver,
               g.enabled,coalesce(l.version,0) AS version,
               CASE WHEN l.revision=p.revision THEN l.config END AS config,
               coalesce(h.samples,'[]'::jsonb) AS samples
@@ -165,12 +166,18 @@ def live_quality(response: Response):
             LEFT JOIN live_quality_limits l ON l.site_id=p.site_id AND l.point_id=p.point_id
             LEFT JOIN LATERAL (
                 SELECT jsonb_agg(r ORDER BY r.ts DESC) AS samples FROM (
-                    SELECT ts,value,quality FROM readings
+                    SELECT ts,received_at,value,quality FROM readings
                     WHERE site_id=p.site_id AND point_id=p.point_id AND ts>=c.effective_at
                     AND p.state='operating' ORDER BY ts DESC LIMIT 30
                 ) r
             ) h ON true WHERE p.site_id=%s ORDER BY p.name""",(SITE,)).fetchall()
-        return dict(points=points,now=datetime.now(timezone.utc))
+        reports=db.execute("""SELECT gateway_id,received_at,body->'pending' AS pending,
+                body->'held' AS held FROM push_queue_status WHERE site_id=%s
+            UNION ALL (SELECT gateway_id,received_at,NULL,NULL FROM gateway_status
+                WHERE site_id=%s AND gateway_id='gw-01' ORDER BY received_at DESC LIMIT 1)""",
+            (SITE,SITE)).fetchall()
+        return dict(points=points,now=datetime.now(timezone.utc),
+                    gateways={r["gateway_id"]:r for r in reports})
 
 
 @manage.put("/sensors/live-quality/{pid}")
