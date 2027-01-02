@@ -1,5 +1,9 @@
 """Run against an empty, disposable REMOTE_TEST_DATABASE_URL only."""
+import asyncio
+import socketserver
+import threading
 import json
+from gateway.edge import Edge
 import os
 from pathlib import Path
 import re
@@ -30,6 +34,7 @@ def run(folder):
             db.execute(re.search(r"CREATE TABLE IF NOT EXISTS "+name+r"\s*\(.*?\);",sql,re.S).group())
         db.execute("CREATE TABLE tenant_points(site_id text,point_id text,customer_id int)")
         db.execute("ALTER TABLE agent_jobs ADD COLUMN IF NOT EXISTS target text")
+        db.execute("ALTER TABLE agent_jobs ADD COLUMN IF NOT EXISTS diagnostic jsonb")
         for stmt in re.findall(r'ALTER TABLE console_users ADD COLUMN [^;]+;',sql):
             db.execute(stmt)
         db.execute("""INSERT INTO push_gateways(site_id,gateway_id,name,location,token_digest,timeout_s)
@@ -131,6 +136,69 @@ def run(folder):
     print("Modbus TCP/RTU profile preview, deployment and batch validation passed")
     print("RTU validation and driver filtering passed")
     print("Gateway link registration and legacy filtering passed")
+    def remote():
+        return c.get(path,headers=headers).json()
+    def request_probe(**changes):
+        job=dict(action="probe",period=agent.period,previous=agent.period,boot=agent.boot,
+                 reason="field check",point_id=spec["point_id"],revision=1)
+        return c.post(path,headers=headers,json={**job,**changes})
+    assert request_probe().status_code==409
+    requests=[]
+    class Meter(socketserver.StreamRequestHandler):
+        def handle(self):
+            req=self.rfile.read(12)
+            requests.append(req[6:])
+            self.wfile.write(req[:4]+bytes([0,5,1,4,2,0,235]))
+    with socketserver.TCPServer(("127.0.0.1",0),Meter) as device:
+        edge=agent.edge=Edge(folder,"gw-02",dict(modbus="127.0.0.1",modbus_port=device.server_address[1]))
+        def exchange():
+            payload=dict(pending=0,retrying=0,held=0,recovered=0,oldest_s=0,last_ack=None,remote=agent.status())
+            res=c.post(hb,json=payload,headers={"X-Gateway-Key":"local"})
+            assert res.status_code==200,res.text
+            edge.sync(200,res.json(),None,agent)
+            agent.apply(res.json()["agent_task"])
+            return res.json()["agent_task"]
+        exchange()
+        candidate=next(s for s in remote()["sensors"] if s["point_id"]==spec["point_id"])
+        revision=candidate["revision"]
+        assert request_probe(point_id="other.gw.temp.a").status_code==409
+        assert request_probe(revision=revision+1).status_code==409
+        assert request_probe(revision=revision).status_code==200
+        assert request_probe(revision=revision).status_code==409
+        probe=exchange()
+        assert probe["action"]=="probe" and exchange()==probe
+        edge.poller.plan=edge.plan  # existing synchronized schedule between two normal reads
+        edge.due={r["point_id"]:time.monotonic()+600 for r in edge.plan}
+        box=Mock()
+        thread=threading.Thread(target=device.handle_request,daemon=True)
+        thread.start()
+        asyncio.run(edge.cycle(box))
+        thread.join(2)
+        assert requests==[bytes([1,4,0,17,0,1])]
+        assert not box.mock_calls
+        assert exchange() is None
+        job=remote()["jobs"][0]
+        assert job["status"]=="applied" and job["diagnostic"]["result"]["words"]==[235]
+        assert job["diagnostic"]["result"]["value"]==235 and not edge.probe
+        assert request_probe(revision=revision).status_code==200
+        exchange()
+        edge.read_words=Mock(side_effect=TimeoutError("private host"))
+        asyncio.run(edge.cycle(box))
+        exchange()
+        job=remote()["jobs"][0]
+        assert job["status"]=="failed" and job["diagnostic"]["result"]["code"]=="timeout"
+        assert "private host" not in str(job)
+        assert request_probe(revision=revision).status_code==200
+        with connect() as db:
+            db.execute("UPDATE points SET revision=revision+1 WHERE point_id=%s",(spec["point_id"],))
+        assert exchange() is None and remote()["jobs"][0]["status"]=="cancelled"
+        new_rev=next(s["revision"] for s in remote()["sensors"] if s["point_id"]==spec["point_id"])
+        assert request_probe(revision=new_rev).status_code==200
+        with connect() as db:
+            db.execute("UPDATE agent_jobs SET expires=clock_timestamp()-interval '1 second' WHERE status='pending'")
+        assert exchange() is None and remote()["jobs"][0]["status"]=="expired"
+        agent.edge=None
+    print("Remote probe TCP read, duplicate delivery, timeout and revision guard passed")
     with connect() as db:
         db.execute("UPDATE points SET state='maintenance'")
     assert inputs()==[]

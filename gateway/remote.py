@@ -10,7 +10,7 @@ import time
 from uuid import UUID, uuid4
 
 
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 
 
 def os_release():
@@ -86,6 +86,10 @@ class Agent:
                     not 0 < task["expires"]-time.time() <= 155):
                 return False
             action = task["action"]
+            if action=="probe" and self.edge:
+                self.seen[cid]=task["expires"]
+                self.edge.queue_probe(task)
+                return False
             if action=="restart" and self.restart_allowed:
                 period = self.period
             elif action=="configure" and type(task["period"]) is int and task["period"] in (10,30,60):

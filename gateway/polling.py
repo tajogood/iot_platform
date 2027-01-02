@@ -12,6 +12,10 @@ MAX_PARALLEL = 8
 
 class Rejected(Exception):
     """A Modbus exception response, distinct from no response."""
+    def __init__(self,message="Rejected",exception=None,short=False):
+        super().__init__(message)
+        self.exception=exception
+        self.short=short
 
 
 def size(spec):
@@ -55,6 +59,64 @@ class Poller:
         return (self.edge.plan is plan and self.edge.config is config
                 and time.monotonic() < self.edge.deadline)
 
+    def connection(self,spec):
+        driver=spec["driver"]
+        if driver=="rtu":
+            bus=self.edge.config["links"][spec["link"]]
+            if bus["driver"]!="rtu":
+                raise ValueError("Missing serial bus")
+            return driver,bus["path"]
+        if driver=="modbus":
+            return driver,*self.edge.address(spec)
+        if driver=="bacnet":
+            return (driver,)
+        raise ValueError("Unsupported connection")
+
+    def schedule_probe(self,plan):
+        probe=self.edge.probe
+        if not probe or "result" in probe or "started" in probe or time.time()>=probe["expires"]:
+            return
+        row=probe["row"]
+        if not row or row not in plan or probe["config"] is not self.edge.config:
+            probe["result"]=dict(id=probe["id"],code="changed",words=[],elapsed_ms=0)
+            return
+        try:
+            lane=self.connection(row["edge"])
+        except (KeyError,ValueError,TypeError):
+            probe["result"]=dict(id=probe["id"],code="config",words=[],elapsed_ms=0)
+            return
+        if lane not in self.tasks:
+            probe["started"]=True
+            self.tasks[lane]=asyncio.create_task(self.probe_once(probe))
+
+    async def probe_once(self,probe):
+        from pymodbus.exceptions import ModbusIOException, ConnectionException
+        edge=self.edge
+        def valid():
+            return (edge.probe is probe and time.time()<probe["expires"]
+                    and time.monotonic()<edge.deadline and edge.config is probe["config"]
+                    and probe["row"] in edge.plan)
+        spec=probe["row"]["edge"]
+        result=dict(id=probe["id"],words=[],elapsed_ms=0,code="changed")
+        async with self.limit:
+            if valid():
+                start=time.monotonic()
+                try:
+                    words=await asyncio.to_thread(edge.read_words,spec,size(spec),probe["config"])
+                    result.update(code="ok",words=words)
+                except Rejected as err:
+                    result.update(code="short" if err.short else "rejected",exception=err.exception)
+                except (TimeoutError,ModbusIOException):
+                    result["code"]="timeout"
+                except (ConnectionException,ConnectionError):
+                    result["code"]="connection"
+                except Exception:
+                    result["code"]="io"
+                result["elapsed_ms"]=min(150000,round((time.monotonic()-start)*1000))
+        if not valid():
+            result=dict(id=probe["id"],words=[],elapsed_ms=0,code="changed")
+        probe["result"]=result
+
     def dispatch(self, box, plan):
         edge = self.edge
         now = time.monotonic()
@@ -62,6 +124,7 @@ class Poller:
             self.plan, self.config = plan, edge.config
             self.failures.clear()
             self.single.clear()
+        self.schedule_probe(plan)
         lanes = defaultdict(lambda:defaultdict(list))
         for row in plan:
             spec, pid = row["edge"], row["point_id"]
@@ -69,17 +132,7 @@ class Poller:
             if driver == "mqtt" or now < edge.due.get(pid,0):
                 continue
             try:
-                if driver == "rtu":
-                    bus = edge.config["links"][spec["link"]]
-                    if bus["driver"] != "rtu":
-                        raise ValueError("Missing serial bus")
-                    lane = (driver,bus["path"])
-                elif driver == "modbus":
-                    lane = (driver,*edge.address(spec))
-                elif driver == "bacnet":
-                    lane = (driver,)  # BACnet uses one shared application.
-                else:
-                    continue
+                lane = self.connection(spec)
             except (KeyError,ValueError,TypeError):
                 edge.due[pid] = now + row["seconds"]
                 edge.save(box,row,None,utc())

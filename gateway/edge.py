@@ -36,18 +36,34 @@ class Edge:
         self.topics = set()
         self.due = {}
         self.poller = polling.Poller(self)
+        self.probe = None
+
+    def queue_probe(self,task):
+        # Only the current plan supplies the actual read parameters.
+        row=next((r for r in self.plan if r["point_id"]==task.get("point_id")),None)
+        if (not row or row["edge"]!=task.get("edge")
+                or row["edge"]["driver"] not in ("modbus","rtu")):
+            row=None
+        self.probe=dict(id=task["id"],row=row,expires=task["expires"],config=self.config)
+
+    def probe_result(self):
+        probe=self.probe
+        return probe.get("result") if probe and time.time()<probe["expires"] else None
 
     def health(self):
         ready=serial_available()
-        return dict(typed_modbus=True,rtu=ready,links={k:v["driver"] for k,v in self.config.get("links",{}).items()
+        return dict(can_probe=True,probe_result=self.probe_result(),typed_modbus=True,rtu=ready,links={k:v["driver"] for k,v in self.config.get("links",{}).items()
                                     if ready or v["driver"]!="rtu"},integrated=True,inputs=len(self.plan),errors=len(self.errors),
                     ota=self.ota,update_error=self.update_error)
 
     def sync(self, code, reply, endpoint, agent):
         if code in (401,403):
+            self.probe = None
             self.plan = []
             self.deadline = 0
         if code == 200:
+            if self.probe and (reply.get("agent_task") or {}).get("id")!=self.probe["id"]:
+                self.probe=None
             inputs = reply.get("inputs",[])
             if inputs != self.plan:
                 self.plan = inputs
@@ -111,9 +127,9 @@ class Edge:
             read={3:client.read_holding_registers,4:client.read_input_registers}[spec.get("function",4)]
             result=read(spec["channel"],count=count,device_id=spec["device"])
             if result.isError():
-                raise polling.Rejected("Modbus exception")
+                raise polling.Rejected("Modbus exception",getattr(result,"exception_code",None))
             if len(result.registers)!=count:
-                raise polling.Rejected("Incomplete Modbus response")
+                raise polling.Rejected("Incomplete Modbus response",None,short=True)
             return result.registers
         finally:
             client.close()

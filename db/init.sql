@@ -373,4 +373,5 @@ CREATE TABLE IF NOT EXISTS agent_jobs (
     status text NOT NULL DEFAULT 'pending', finished timestamptz
 );
 ALTER TABLE agent_jobs ADD COLUMN IF NOT EXISTS target text;
+ALTER TABLE agent_jobs ADD COLUMN IF NOT EXISTS diagnostic jsonb;
 CREATE INDEX IF NOT EXISTS agent_history ON agent_jobs(site_id,gateway_id,created DESC);

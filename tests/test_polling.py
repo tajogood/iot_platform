@@ -39,6 +39,51 @@ class Polling(unittest.IsolatedAsyncioTestCase):
     async def cycle(self):
         await self.edge.cycle(self.box)
 
+    async def test_probe_waits_for_poll_and_does_not_save(self):
+        start,release=threading.Event(),threading.Event()
+        row=sensor(5)
+        self.plan([row])
+        def read(spec,count,cfg):
+            start.set()
+            release.wait(3)
+            return [38]
+        self.edge.read_words=Mock(side_effect=read)
+        await self.edge.cycle(self.box,wait=False)
+        try:
+            self.assertTrue(await asyncio.to_thread(start.wait,1))
+            self.edge.queue_probe(dict(id="test",expires=time.time()+20,**row))
+            await self.edge.cycle(self.box,wait=False)
+            self.assertIsNone(self.edge.probe_result())
+            self.assertEqual(self.edge.read_words.call_count,1)
+        finally:
+            release.set()
+            await self.edge.poller.reap(True)
+        await self.cycle()
+        self.assertEqual(self.edge.read_words.call_count,2)
+        self.assertEqual(self.edge.probe_result()["words"],[38])
+        self.assertEqual(len(self.box.samples),1)
+
+    async def test_probe_rejects_stale_or_unknown_read(self):
+        row=sensor(5)
+        self.plan([row])
+        self.edge.read_words=Mock(return_value=[5])
+        self.edge.poller.plan=self.edge.plan
+        self.edge.due[row["point_id"]]=time.monotonic()+60
+        self.edge.queue_probe(dict(id="test",expires=time.time()-1,**row))
+        await self.cycle()
+        self.assertIsNone(self.edge.probe_result())
+        self.edge.queue_probe(dict(id="test",expires=time.time()+20,point_id=row["point_id"],
+                                   edge=dict(row["edge"],channel=8)))
+        await self.cycle()
+        self.assertEqual(self.edge.probe_result()["code"],"changed")
+        self.edge.read_words.assert_not_called()
+        self.edge.queue_probe(dict(id="test",expires=time.time()+20,**row))
+        self.edge.read_words.side_effect=Rejected("not allowed",2)
+        await self.cycle()
+        self.assertEqual(self.edge.probe_result()["exception"],2)
+        self.assertFalse(self.edge.errors)
+        self.assertFalse(self.box.samples)
+
     async def test_tcp_500_registers(self):
         requests=[]
         self.box=Outbox(":memory:","gw-02")

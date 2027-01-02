@@ -71,7 +71,7 @@ class EdgeChecks(unittest.TestCase):
             return body+FramerRTU.compute_CRC(body).to_bytes(2,"big")
         requests=[]
         def meter():
-            for val in (175,238,255,190):
+            for val in (175,238,255,190,190):
                 req=b""
                 while len(req)<8:
                     if not select.select([master],[],[],4)[0]:
@@ -90,8 +90,17 @@ class EdgeChecks(unittest.TestCase):
         plan[-1]["edge"].update(data_type="uint32",multiplier=1)
         edge.sync(200,dict(inputs=plan),None,self.agent)
         asyncio.run(edge.cycle(box))
+        self.agent.edge=edge
+        task=dict(action="probe",id=str(uuid4()),boot=self.agent.boot,expires=time.time()+90,
+                  point_id=plan[-1]["point_id"],edge=plan[-1]["edge"])
+        self.agent.apply(task)
+        asyncio.run(edge.cycle(box))
+        self.agent.apply(task)
+        asyncio.run(edge.cycle(box))
+        self.assertEqual(edge.health()["probe_result"]["words"],[1,190])
+        self.assertEqual(edge.health()["probe_result"]["code"],"ok")
         thread.join(5)
-        self.assertEqual(requests,[frame(bytes([unit,fc,0,17,0,2 if unit==4 else 1])) for unit,fc in pairs])
+        self.assertEqual(requests,[frame(bytes([unit,fc,0,17,0,2 if unit==4 else 1])) for unit,fc in pairs+[(4,3)]])
         rows=[json.loads(x[0])["readings"][0] for x in box.db.execute("SELECT body FROM pending ORDER BY rowid")]
         self.assertEqual([r["value"] for r in rows],[17.5,23.8,None,65726])
         self.assertEqual(rows[2]["quality"],"comm_error")

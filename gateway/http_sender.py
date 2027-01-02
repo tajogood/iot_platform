@@ -66,10 +66,13 @@ def send_one(box, endpoint):
 
 def run(box, endpoint, agent, interactive=False):
     report_at = 0
+    reported_probe = None
     failures = 0
     while True:
         try:
-            if time.monotonic() >= report_at:
+            probe = agent.edge.probe_result() if agent.edge else None
+            if time.monotonic() >= report_at or (probe and probe["id"]!=reported_probe):
+                reported_probe = probe["id"] if probe else None
                 code, reply = endpoint.post("heartbeat", json.dumps(dict(**box.stats(), remote=agent.status())))
                 if interactive:
                     if code != 200:
