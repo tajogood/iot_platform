@@ -1,7 +1,6 @@
 """Offline on-site console. Never expose credentials, relay arbitrary URLs or bind to LAN."""
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, HTTPServer
-import ipaddress
 import json
 import os
 from pathlib import Path
@@ -14,10 +13,9 @@ import webbrowser
 
 from gateway.local import cached_plan, get, log, put
 from gateway.upgrade import write
+from gateway.transfer import backup, inspect_backup, settings, validate
 
 ROOT=Path.home()/".larix-iot"
-FIELDS=("modbus","modbus_port","bacnet","bacnet_port","local","mqtt","mqtt_port","prefix")
-DEFAULTS=dict(modbus_port=502,bacnet_port=47808,mqtt_port=8883,prefix="larix/")
 
 
 def profile():
@@ -27,58 +25,16 @@ def profile():
     return cfg
 
 
-def settings(cfg):
-    return {k:cfg.get(k,DEFAULTS.get(k,"")) for k in FIELDS}
-
-
 def change(db,cfg,body):
     from gateway.link_settings import policy
     if body["revision"]!=cfg.get("local_revision",""):
         raise ValueError()
-    new={k:str(body["fields"][k]).strip() for k in FIELDS}
-    for key in ("modbus","bacnet","local"):
-        if new[key]:
-            ip=ipaddress.IPv4Address(new[key])
-            if ip.is_unspecified or ip.is_multicast or int(ip)==4294967295:
-                raise ValueError()
-    if new["bacnet"] and not new["local"]:
-        raise ValueError()
-    for key in ("modbus_port","bacnet_port","mqtt_port"):
-        new[key]=int(new[key])
-        if not 1<=new[key]<=65535:
-            raise ValueError()
-    if new["mqtt"] and (not re.fullmatch("[a-zA-Z0-9._-]{1,253}",new["mqtt"])
-                        or not re.fullmatch("[a-zA-Z0-9_./-]{1,180}",new["prefix"])):
-        raise ValueError()
+    entries=body.get("links",[dict(item,id=name) for name,item in cfg.get("links",{}).items()])
+    new=validate(body["fields"],entries)
+    links=new["links"]
     if cfg.get("username") or cfg.get("password"):
         if any(new[k]!=settings(cfg)[k] for k in ("mqtt","mqtt_port")):
             raise ValueError()
-    entries=body.get("links",list(dict(item,id=name) for name,item in cfg.get("links",{}).items()))
-    if not isinstance(entries,list) or len(entries)>64:
-        raise ValueError()
-    links={}
-    for item in entries:
-        name,driver=item["id"],item["driver"]
-        if not re.fullmatch("[a-z][a-z0-9_-]{0,31}",name) or name in links:
-            raise ValueError()
-        if driver=="rtu":
-            path=item["path"]
-            pattern=r"COM[1-9][0-9]{0,2}" if os.name=="nt" else r"/dev/tty(USB|ACM|S|AMA)[0-9]{1,4}"
-            baud,parity,stop=int(item["baud"]),item["parity"],int(item["stop"])
-            if (not re.fullmatch(pattern,path) or any(v.get("path")==path for v in links.values())
-                    or baud not in (1200,2400,4800,9600,19200,38400,57600,115200)
-                    or parity not in ("N","E","O") or stop not in (1,2)):
-                raise ValueError()
-            links[name]=dict(driver=driver,path=path,baud=baud,parity=parity,stop=stop)
-            continue
-        host=ipaddress.IPv4Address(item["host"])
-        port=int(item["port"])
-        if (driver not in ("modbus","bacnet") or not 1<=port<=65535
-                or host.is_multicast or host.is_unspecified or int(host)==4294967295
-                or (driver=="bacnet" and not new["local"])):
-            raise ValueError()
-        links[name]=dict(driver=driver,host=str(host),port=port)
-    new["links"]=links
     new["allow_link_changes"]=body.get("allow_changes") is True
     approved=policy(new,body.get("targets","")) if new["allow_link_changes"] else {}
     for name,values in approved.items():
@@ -98,9 +54,9 @@ def change(db,cfg,body):
                 raise ValueError()
         if profile()!=cfg:
             raise ValueError()
-        write(ROOT/"site.json",dict(cfg,**new,local_revision=rev))
         put(db,"revision",rev)
-        log(db,"config","통신 설정 변경 요청")
+        log(db,"config","백업 설정 적용 요청" if body.get("restoring") else "통신 설정 변경 요청")
+        write(ROOT/"site.json",dict(cfg,**new,local_revision=rev))
 
 
 def retry(db,mid):
@@ -142,6 +98,14 @@ def status(db,cfg):
 
 def request(action,body):
     cfg=profile()
+    if action=="/backup":
+        return backup(cfg)
+    if action=="/preview":
+        data=inspect_backup(cfg,body)
+        if (cfg.get("username") or cfg.get("password")) and any(
+                data["fields"][k]!=settings(cfg)[k] for k in ("mqtt","mqtt_port")):
+            return dict(error="인증된 MQTT 브로커 주소와 포트는 변경할 수 없습니다.")
+        return data
     path=ROOT/"state"/("http-"+cfg["gid"]+".db")
     if not path.exists():
         return dict(error="수집기를 먼저 시작하세요. 저장된 현장 기록이 없습니다.")
@@ -180,7 +144,7 @@ class Console(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if (self.headers.get("Host")!=self.server.host or self.headers.get("Origin")!="http://"+self.server.host
-                or self.path not in ("/status","/retry","/settings")
+                or self.path not in ("/status","/retry","/settings","/backup","/preview")
                 or not secrets.compare_digest(self.headers.get("X-Session","").encode(),self.server.token.encode())):
             return self.reply(403,dict(error="세션이 유효하지 않습니다. 현장 콘솔을 다시 여세요."))
         try:
@@ -188,7 +152,7 @@ class Console(BaseHTTPRequestHandler):
             if not 0<size<98304:
                 raise ValueError()
             self.reply(200,request(self.path,json.loads(self.rfile.read(size))))
-        except (KeyError,ValueError,TypeError):
+        except (KeyError,ValueError,TypeError,AttributeError,OverflowError,RecursionError):
             self.reply(400,dict(error="입력값 또는 변경된 상태를 확인하고 다시 시도하세요."))
         except (OSError,sqlite3.Error):
             self.reply(503,dict(error="설정 파일과 수집기 버전, 로컬 저장소 상태를 확인하세요."))

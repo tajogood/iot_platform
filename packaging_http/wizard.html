@@ -6,6 +6,11 @@
 <h1>게이트웨이 설치</h1><p>운영 서버에 등록한 장비 정보를 입력하세요. 사용하지 않는 통신 방식은 비워 두세요.</p>
 <form autocomplete="off">
 <section><h2>01　플랫폼 연결</h2><article><label>운영 서버 주소<input name="base" type="url" required placeholder="https://iot.example.com"></label><label>게이트웨이 ID<input name="gid" required placeholder="gw-02"></label><label>장비 키<input name="key" type="password" required></label></article></section>
+<section><h2>PC 교체 · 설정 복원 (선택)</h2>
+<p>기존 PC의 전송 대기열을 비우고 수집기를 중지하세요. 같은 서버 주소와 ID를 입력한 뒤 신뢰하는 현장 콘솔의 백업 파일만 선택하세요.</p>
+<label>통신 설정 백업<input type="file" id="source" accept=".json"></label>
+<div id="summary" aria-live="polite"></div><input type="button" id="cancelImport" hidden value="복원 취소 · 입력 초기화">
+<p>새 PC의 로컬 IPv4와 직렬 포트를 확인하세요. 장비 키, MQTT 인증 정보, OTA 공개키는 다시 입력합니다. 중앙 원격 변경은 기본 차단됩니다.</p></section>
 <h2>02　현장 장비 진단</h2>
 <details open><summary>Modbus TCP　·　입력 레지스터 읽기</summary><article>
 <label>장비 IPv4<input name="modbus" placeholder="192.168.1.10"></label><label>TCP 포트<input type="number" name="modbus_port" value="502"></label>
@@ -22,9 +27,57 @@
 const token=location.hash.slice(1),form=document.querySelector('form'),out=document.querySelector('output'),[test,save]=document.querySelectorAll('button')
 history.replaceState(null,'','/')
 form.oninput=()=>{save.disabled=true;out.textContent=''}
+const source=document.getElementById('source'),summary=document.getElementById('summary')
+let backup=null
+const cancel=document.getElementById('cancelImport')
+cancel.onclick=()=>{
+ if(!confirm('복원을 취소하고 입력한 설정을 모두 지울까요?'))return
+ form.reset();backup=null;summary.replaceChildren();out.textContent=''
+ cancel.hidden=save.disabled=true
+}
+function payload(){
+ const fields=Object.fromEntries(new FormData(form))
+ if(backup)fields.backup=backup
+ return JSON.stringify(fields)
+}
+source.onchange=async()=>{
+ const file=source.files[0]
+ if(!file)return
+ cancel.disabled=save.disabled=test.disabled=source.disabled=true
+ const f=form.elements
+ try{
+  if(file.size>65536)throw Error('64 KiB 이하의 백업을 선택하세요.')
+  const pkg=JSON.parse(await file.text())
+  const res=await fetch('/preview',{method:'POST',headers:{'Content-Type':'application/json','X-Session':token},
+    body:JSON.stringify({base:f.base.value,gid:f.gid.value,backup:pkg})})
+  const d=await res.json()
+  if(!res.ok||d.error)throw Error(d.error||'설치 세션을 확인하세요.')
+  if(!confirm(d.gid+' · '+new Date(d.created*1000).toLocaleString('ko-KR')+' · 추가 장비 '+Object.keys(d.links).length+'대의 설정을 불러올까요? 저장 전 수정할 수 있습니다.'))return
+  backup=pkg;cancel.hidden=false
+  for(const [k,v] of Object.entries(d.fields))f.namedItem(k).value=v
+  f.username.value=f.password.value=''
+  summary.replaceChildren()
+  const title=document.createElement('strong')
+  title.textContent=d.gid+' · v'+d.version+' · 추가 장비 '+Object.keys(d.links).length+'대'+(d.mqtt_login?' · MQTT 사용자와 비밀번호 재입력 필요':'')
+  summary.append(title)
+  for(const [id,v] of Object.entries(d.links)){
+   const line=document.createElement('label')
+   line.textContent=id+' · '+(v.driver==='rtu'?'RS-485 '+v.baud+'/'+v.parity+'/'+v.stop:v.driver+' '+v.host+':'+v.port)
+   if(v.driver==='rtu'){
+    const port=document.createElement('input')
+    Object.assign(port,{name:'serial_'+id,value:v.path,required:true})
+    line.append(port)
+   }
+   summary.append(line)
+  }
+  for(const group of form.querySelectorAll('details'))group.open=true
+  out.textContent='복원 미리보기 · 변경할 주소와 포트를 확인한 후 연결 진단을 실행하세요.'
+ }catch(e){alert(e.message)}
+ finally{source.value='';cancel.disabled=source.disabled=test.disabled=false}
+}
 async function send(path){
- const data=JSON.stringify(Object.fromEntries(new FormData(form)))
- test.disabled=save.disabled=true
+ const data=payload()
+ cancel.disabled=source.disabled=test.disabled=save.disabled=true
  out.textContent=path==='check'?'진단 중…':'저장 중…'
  try{
   const res=await fetch('/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Session':token},body:data})
@@ -38,11 +91,11 @@ async function send(path){
     if(!ok)line.className='bad'
     out.append(line)
    }
-   save.disabled=!(result.rows.every(row=>row[0])&&data===JSON.stringify(Object.fromEntries(new FormData(form))))
+   save.disabled=!(result.rows.every(row=>row[0])&&data===payload())
   }
-  if(result.message){form.reset();out.textContent=result.message+' 이 창을 닫으세요.';return}
+  if(result.message){summary.replaceChildren();cancel.hidden=true;form.reset();out.textContent=result.message+' 이 창을 닫으세요.';return}
  }catch{out.textContent='설치 세션이 만료되었거나 연결이 끊겼습니다. 설치 마법사를 다시 여세요.'}
- test.disabled=false
+ cancel.disabled=source.disabled=test.disabled=false
 }
 form.onsubmit=e=>{e.preventDefault();send('check')}
 save.onclick=()=>send('apply')

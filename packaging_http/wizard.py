@@ -19,6 +19,7 @@ from gateway.edge import Edge
 from gateway.http_sender import Endpoint
 from gateway.remote import VERSION
 from gateway.upgrade import write
+from gateway.transfer import inspect_backup, validate, settings
 
 ROOT=Path.home()/".larix-iot"
 
@@ -48,6 +49,17 @@ def config(values):
         if not re.fullmatch(r"[A-Za-z0-9_.-]+",cfg["mqtt"]) or not cfg["prefix"]:
             raise ValueError("MQTT 호스트와 접두어를 확인하세요.")
         cfg["password"]=values.get("password","")
+    if "backup" in values:
+        data=inspect_backup(cfg,values["backup"])
+        if data["mqtt_login"] and cfg["mqtt"] and not cfg["username"]:
+            raise ValueError("MQTT 인증 정보를 다시 입력하세요.")
+        entries=[]
+        for name,item in data["links"].items():
+            link=dict(item,id=name)
+            if item["driver"]=="rtu":
+                link["path"]=values["serial_"+name].strip()
+            entries.append(link)
+        cfg.update(validate(settings(cfg),entries))
     return cfg
 
 
@@ -110,6 +122,8 @@ def check(cfg,values):
              "로컬 IP, UDP 포트와 Analog Value 번호를 확인하세요.")
     if cfg["mqtt"]:
         test("MQTT",lambda:broker(cfg) or "TLS 및 브로커 인증 성공","호스트, TLS 인증서, 포트와 계정을 확인하세요.")
+    if cfg.get("links"):
+        results.append([True,"추가 장비 "+str(len(cfg["links"]))+"대","설정 형식 확인 · 실제 연결은 설치 후 센서 상태에서 확인하세요."])
     return results
 
 
@@ -150,14 +164,17 @@ class Wizard(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if (self.headers.get("Host")!=self.server.host or self.headers.get("Origin")!="http://"+self.server.host
-                or self.path not in ("/check","/apply") or not secrets.compare_digest(
+                or self.path not in ("/check","/apply","/preview") or not secrets.compare_digest(
                     self.headers.get("X-Session","").encode(),self.server.token.encode())):
             return self.reply({},status=403)
         try:
             size=int(self.headers.get("Content-Length","0"))
-            if not 0<size<16384:
+            if not 0<size<98304:
                 raise ValueError()
             values=json.loads(self.rfile.read(size))
+            if self.path=="/preview":
+                self.server.verified=None
+                return self.reply(inspect_backup(values,values["backup"]))
             cfg=config(values)
             if self.path=="/check":
                 self.server.verified=None
@@ -170,7 +187,9 @@ class Wizard(BaseHTTPRequestHandler):
             message=apply(cfg,values.get("enable")=="on")
             self.server.complete=True
             return self.reply(dict(message=message))
-        except (KeyError,TypeError,AttributeError,ValueError):
+        except (KeyError,TypeError,AttributeError,ValueError,OverflowError,RecursionError):
+            if self.path=="/preview":
+                return self.reply(dict(error="백업 형식과 파일 손상 여부, 서버 주소, 게이트웨이 ID를 확인하세요."))
             self.reply(dict(error="서버 주소, 장비 ID와 키, IPv4, 번호 범위 및 공개키 형식을 확인하세요."))
         except OSError:
             self.reply(dict(error="로컬 폴더와 실행 권한을 확인하세요."))
