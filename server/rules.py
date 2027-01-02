@@ -66,6 +66,9 @@ def signal(db, code, target, active, now, detail):
             (now,SITE,code,target,now)).fetchone()
         if row:
             record_action(db,row["id"],"recovered",detail.get("reason","정상 복귀"),now)
+            if "resolution" in detail:
+                db.execute("UPDATE alerts SET detail=detail || %s WHERE id=%s",
+                           (Jsonb({"resolution":detail["resolution"]}),row["id"]))
 
 
 def codes(spec):
@@ -159,6 +162,27 @@ def evaluate(db,event,spec,rules,now,thresholds=None):
             (SITE,code,pid,ts,since,insufficient))
 
 
+def resolution(code,previous,boot,counters,reason):
+    if reason:
+        return dict(kind="excluded",reason=reason)
+    baseline=previous.get("baseline",{})
+    same=bool(boot and boot==baseline.get("boot"))
+    if same and code=="agent_offline":
+        before=baseline.get("reconnections")
+        retries=counters.get("retry_count") or 0
+        if retries or (before is not None and counters.get("reconnections",0)>before):
+            return dict(kind="automatic",reason="동일 실행 세션에서 상태 보고 재시도 성공")
+    if same and code=="agent_modbus":
+        before,after=baseline.get("verified"),counters.get("verified")
+        unchanged=baseline.get("discarded") is not None and baseline["discarded"]==counters.get("discarded")
+        if unchanged and before is not None and after is not None and after-before>=previous.get("isolated",1):
+            return dict(kind="automatic",reason="장기 대기 해제 및 Modbus 재시도 측정값 확인")
+    reasons={"agent_modbus":"장기 대기 해제 · 자동 복구 근거 부족",
+             "agent_restart":"반복 재시작 경보 조건 해제",
+             "agent_offline":"상태 보고 재개 · 자동 복구 근거 부족"}
+    return dict(kind="cleared",reason=reasons[code])
+
+
 def agent_watchdog(db,now):
     from server.ha import snapshot
     pairs,_=snapshot(db,watch=True)
@@ -174,19 +198,28 @@ def agent_watchdog(db,now):
     for target in incidents:
         signal(db,"agent_ha",target,False,now,{"reason":"인계 조건 복구 또는 대상 변경"})
     # One incident per gateway and cause, even when hundreds of sensors share a bus.
-    active={(r["target"],r["code"]) for r in db.execute(
-        """SELECT target,code FROM alerts WHERE site_id=%s AND recovered_at IS NULL
+    active={(r["target"],r["code"]):r["detail"] for r in db.execute(
+        """SELECT target,code,detail FROM alerts WHERE site_id=%s AND recovered_at IS NULL
            AND code IN ('agent_offline','agent_restart','agent_modbus')""",(SITE,))}
     rows=db.execute("""SELECT g.gateway_id,g.name,g.enabled,g.timeout_s,q.received_at,
-        q.body->'remote'->>'period' AS period,q.body->'remote'->>'uptime' AS uptime,
+        q.body->'remote'->>'boot' AS boot,q.body->'remote'->>'period' AS period,q.body->'remote'->>'uptime' AS uptime,
         q.body->'remote'->'recovery' AS recovery FROM push_gateways g
         LEFT JOIN push_queue_status q USING(site_id,gateway_id) WHERE g.site_id=%s""",(SITE,))
     offline=set()
     for row in rows:
         gid=row["gateway_id"]
         def report(code,problem,**detail):
-            if problem!=((gid,code) in active):
-                signal(db,code,gid,problem,now,dict(name=row["name"],**detail))
+            previous=active.get((gid,code))
+            if problem==(previous is not None):
+                return
+            counters=row["recovery"] or {}
+            if problem:
+                detail["baseline"]={k:counters.get(k) for k in ("reconnections","verified","discarded")}
+                detail["baseline"]["boot"]=row["boot"]
+            else:
+                result=resolution(code,previous,row["boot"],counters,detail.get("reason"))
+                detail.update(resolution=result,reason=result["reason"])
+            signal(db,code,gid,problem,now,dict(name=row["name"],**detail))
         if not row["enabled"] or not row["period"]:
             for code in ("agent_offline","agent_restart","agent_modbus"):
                 report(code,False,reason="수신 중지 또는 에이전트 보고 대상 해제")

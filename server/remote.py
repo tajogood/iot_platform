@@ -63,6 +63,9 @@ class Recovery(Strict):
     isolated: int = Field(ge=0)
     restored: int = Field(ge=0)
     reconnections: int = Field(ge=0)
+    verified: int | None = Field(default=None,ge=0)
+    discarded: int | None = Field(default=None,ge=0)
+    retry_count: int | None = Field(default=None,ge=0)
 
 
 class UaTag(Strict):

@@ -224,6 +224,38 @@ class Polling(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.edge.recovery()["isolated"],0)
             self.assertEqual(self.edge.recovery()["restored"],1)
 
+            self.assertEqual(self.edge.recovery()["verified"],1)
+
+    async def test_isolated_unit_invalid_float_is_not_verified(self):
+        point=sensor(1,data_type="float32")
+        self.plan([point])
+        self.edge.read_words=Mock(side_effect=[TimeoutError()]*6+[[0x7fc0,0]])
+        clock=time.monotonic()
+        with patch("gateway.polling.time",Mock(monotonic=lambda:clock)),patch("gateway.edge.time",Mock(monotonic=lambda:clock)):
+            for delta in (0,2,4,8,16,32,300):
+                clock+=delta
+                await self.cycle()
+        self.assertEqual(self.box.samples[-1]["quality"],"comm_error")
+        self.assertEqual(self.edge.recovery()["verified"],0)
+        self.assertEqual(self.edge.recovery()["discarded"],1)
+
+    async def test_long_period_retry_then_restore_interval(self):
+        point=dict(sensor(1),seconds=3600)
+        self.plan([point])
+        self.edge.read_words=Mock(side_effect=[TimeoutError(),[0]])
+        clock=time.monotonic()
+        self.edge.deadline=clock+9000
+        with patch("gateway.polling.time",Mock(monotonic=lambda:clock)),patch("gateway.edge.time",Mock(monotonic=lambda:clock)):
+            await self.cycle()
+            clock+=299
+            await self.cycle()
+            self.assertEqual(self.edge.read_words.call_count,1)
+            clock+=1
+            await self.cycle()
+            self.assertEqual(self.box.samples[-1]["value"],0)
+            self.assertEqual(self.edge.due[point["point_id"]],clock+3600)
+            self.assertEqual(self.edge.recovery()["verified"],0)
+
     async def test_lease_uses_request_time_and_stops_without_renewal(self):
         self.edge.config["ha_peer"]="gw-03"
         self.edge.read_words=Mock(return_value=[25])

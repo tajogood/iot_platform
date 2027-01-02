@@ -51,7 +51,7 @@ class Edge:
 
     def recovery(self):
         return dict(**self.poller.recovery(),managed=self.managed,
-                    restarts=self.restarts,last_exit=self.last_exit,reconnections=self.reconnections)
+                    restarts=self.restarts,last_exit=self.last_exit,reconnections=self.reconnections,retry_count=self.link_failures)
 
     def stalled(self,now):
         if now-self.collected_at>=90:

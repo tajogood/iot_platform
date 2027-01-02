@@ -400,7 +400,13 @@ def run(folder):
         db.execute("UPDATE push_queue_status SET received_at=received_at-interval '200 seconds' WHERE gateway_id='gw-02'")
         assert "gw-02" in agent_watchdog(db,now)
         assert len(db.execute("SELECT 1 FROM alerts WHERE recovered_at IS NULL").fetchall())==3
+    incidents="/api/v1/manage/gateways/gw-02/incidents"
+    assert c.get(incidents).status_code==403
+    assert c.get(incidents+"?days=2",headers=headers).status_code==422
+    assert c.get(incidents,headers=headers).json()["summary"]["ongoing"]==3
     agent.edge.restarts=0
+    agent.edge.link_failures=2
+    agent.edge.poller.verified=1
     agent.edge.poller.failures.clear()
     heartbeat()
     with connect() as db:
@@ -412,6 +418,28 @@ def run(folder):
         assert not send.called
         assert len(db.execute("SELECT 1 FROM notification_jobs WHERE status='cancelled'").fetchall())==6
     print("Gateway outage, restart and Modbus alert deduplication, recovery and notification cancellation passed")
+    history=c.get(incidents,headers=headers).json()
+    assert history["summary"]["automatic"]==2 and history["summary"]["ongoing"]==0,history
+    assert history["summary"]["mean_s"] is not None
+    assert {i["code"] for i in history["items"] if i["outcome"]=="automatic"}=={"agent_offline","agent_modbus"}
+    agent.edge.link_failures=0
+    agent.edge.poller.failures[("bus",1)]=(6,time.monotonic()+300)
+    heartbeat()
+    with connect() as db:
+        agent_watchdog(db,datetime.now(timezone.utc))
+    agent.edge.poller.failures.clear()
+    agent.edge.poller.discarded+=1
+    heartbeat()
+    with connect() as db:
+        agent_watchdog(db,datetime.now(timezone.utc))
+    history=c.get(incidents,headers=headers).json()
+    assert history["items"][0]["occurrences"]==2 and history["items"][0]["outcome"]=="cleared",history
+    assert history["summary"]["automatic"]==2
+    from server.rules import resolution
+    detail=dict(baseline=dict(boot="first",verified=0,discarded=0),isolated=1)
+    assert resolution("agent_modbus",detail,"next",dict(verified=1,discarded=0),None)["kind"]=="cleared"
+    assert resolution("agent_offline",detail,"first",dict(retry_count=1),"중지")["kind"]=="excluded"
+    print("Incident recurrence, automatic verification and configuration reset passed")
     ha_flow(c,headers,Path(folder))
     asyncio.run(ua_flow(c,headers,Path(folder)))
     commission_flow(c,headers,Path(folder))

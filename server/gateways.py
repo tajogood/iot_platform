@@ -330,3 +330,36 @@ def commission(gid:str,item:Commission,actor=Depends(admin)):
             if set(wanted).intersection(address_range(old)):
                 raise HTTPException(409,"이미 배정된 주소입니다 · "+point["point_id"])
         return record(db,spec,"testing",actor,"장비 탐색 마법사에서 시험 등록",True)
+
+
+@manage.get("/gateways/{gid}/incidents")
+def incident_history(gid:str,days:int=7):
+    """Count incidents opened in the window. Keep older active incidents visible."""
+    if days not in (1,7,30):
+        raise HTTPException(422,"조회 기간은 1일, 7일, 30일 중 선택하세요")
+    now=datetime.now(timezone.utc)
+    start=now-timedelta(days=days)
+    with connect() as db:
+        rows=db.execute("""WITH incidents AS (
+                SELECT id,code,opened_at,recovered_at,stage,
+                    CASE WHEN recovered_at IS NULL THEN 'open'
+                         ELSE coalesce(detail->'resolution'->>'kind','unknown') END AS outcome,
+                    detail->'resolution'->>'reason' AS reason,
+                    greatest(0,extract(epoch FROM coalesce(recovered_at,%s)-opened_at))::bigint AS seconds
+                FROM alerts WHERE site_id=%s AND target=%s
+                  AND code IN ('agent_offline','agent_restart','agent_modbus')
+                  AND (opened_at>=%s OR recovered_at IS NULL)
+            )
+            SELECT *,count(*) OVER() AS total,
+                count(*) FILTER(WHERE opened_at>=%s) OVER(PARTITION BY code) AS occurrences,
+                count(*) FILTER(WHERE outcome='open') OVER() AS ongoing,
+                count(*) FILTER(WHERE outcome='automatic') OVER() AS automatic,
+                round(avg(seconds) FILTER(WHERE outcome='automatic') OVER())::bigint AS mean_s
+            FROM incidents ORDER BY (outcome='open') DESC,opened_at DESC,id DESC LIMIT 200""",
+            (now,SITE,gid,start,start)).fetchall()
+    metrics=("total","ongoing","automatic","mean_s")
+    summary={k:rows[0][k] if rows else None if k=="mean_s" else 0 for k in metrics}
+    for row in rows:
+        for key in metrics:
+            del row[key]
+    return dict(now=now,summary=summary,items=rows)

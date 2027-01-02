@@ -45,6 +45,7 @@ class Poller:
         self.edge = edge
         self.limit = asyncio.Semaphore(MAX_PARALLEL)
         self.recovered = 0
+        self.verified = self.discarded = 0
         self.tasks = {}
         self.failures = {}
         self.single = set()
@@ -57,7 +58,7 @@ class Poller:
         failures=self.failures.copy()
         return dict(isolated=sum(n>=6 for n,_ in failures.values()),
                     waiting=sum(until>now for _,until in failures.values()),
-                    restored=self.recovered)
+                    restored=self.recovered,verified=self.verified,discarded=self.discarded)
 
     def stats(self):
         now = time.monotonic()
@@ -130,6 +131,7 @@ class Poller:
         edge = self.edge
         now = time.monotonic()
         if self.plan is not plan or self.config is not edge.config:
+            isolated={k for k,(n,_) in self.failures.items() if n>=6}
             if self.config is not edge.config:
                 self.failures.clear()
             elif self.failures:
@@ -143,6 +145,7 @@ class Poller:
                         except (KeyError,ValueError,TypeError):
                             continue
                 self.failures={k:v for k,v in self.failures.items() if k in active}
+            self.discarded+=len(isolated-self.failures.keys())
             self.plan, self.config = plan, edge.config
             self.single.clear()
         self.schedule_probe(plan)
@@ -222,6 +225,7 @@ class Poller:
     async def read(self, box, plan, config, key, fc, group, count):
         spec = group[0]["edge"]
         mode = (key,fc)
+        isolated=self.failures.get(key,(0,0))[0]>=6
         if mode not in self.single or len(group)==1:
             async with self.limit:
                 if not self.current(plan,config):
@@ -243,8 +247,6 @@ class Poller:
                 else:
                     if not self.current(plan,config):
                         return
-                    if self.failures.pop(key,None):
-                        self.recovered += 1
                     self.merged += len(group)-1
         if not self.current(plan,config):
             return
@@ -271,5 +273,16 @@ class Poller:
             readings.append(self.edge.reading(row,value,ts))
         if self.current(plan,config):
             box.add_individual(readings)
+            if words is not None and self.failures.pop(key,None):
+                self.recovered+=1
+                if isolated:
+                    if all(r["quality"]=="good" for r in readings):
+                        self.verified+=1
+                    else:
+                        self.discarded+=1
+            elif isolated and words is None:
+                # An exception response must not cause a tight retry loop.
+                self.failures[key]=(6,finished+300)
             for row in group:
-                self.edge.due[row["point_id"]] = finished+row["seconds"]
+                period=row["seconds"]
+                self.edge.due[row["point_id"]]=finished+(min(period,300) if key in self.failures else period)
